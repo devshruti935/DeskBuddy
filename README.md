@@ -48,7 +48,7 @@ Switch characters anytime from **Settings → Character Collection**. Your tasks
 
 ## Download and installation
 
-**[Open the DeskBuddy download website](website/index.html)**
+**[Open the DeskBuddy download website](https://deskbuddy-seven.vercel.app/)**
 
 1. Open the website in your browser and click **Download for Windows**.
 2. Run the downloaded `DeskBuddySetup.exe` installer and confirm installation.
