@@ -1,6 +1,6 @@
-"""Paint baked animation frames for an original, honey-colored rabbit."""
+"""Paint fallback animation frames for the cat."""
 
-from math import sin, tau
+from math import pi, sin, tau
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
@@ -22,12 +22,24 @@ def ellipse(painter, x, y, width, height, color, line=None):
     painter.drawEllipse(QRectF(x, y, width, height))
 
 
-def paint_ear(painter, x, y, angle, tall):
+def paint_ear(painter, x, y, angle):
     painter.save()
     painter.translate(x, y)
     painter.rotate(angle)
-    ellipse(painter, -8, -tall + 4, 16, tall, HONEY, OUTLINE)
-    ellipse(painter, -4.3, -tall + 10, 8.6, tall - 15, "#f1a58a")
+    ear = QPainterPath(QPointF(-9, 4))
+    ear.quadTo(-10, -6, -5, -14)
+    ear.quadTo(0, -14, 9, 3)
+    ear.closeSubpath()
+    painter.setPen(QPen(QColor(OUTLINE), 1.8))
+    painter.setBrush(QColor(HONEY))
+    painter.drawPath(ear)
+    inner = QPainterPath(QPointF(-5, 1))
+    inner.quadTo(-5, -5, -3, -9)
+    inner.quadTo(0, -7, 4, 1)
+    inner.closeSubpath()
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor("#f1a58a"))
+    painter.drawPath(inner)
     painter.restore()
 
 
@@ -44,7 +56,6 @@ def paint_frame(behavior: Behavior, index: int, clip: Clip) -> QPixmap:
     lift = 0
     lean = 0
     scale_y = 1 + wave * 0.025
-    head_shift = 0
     if behavior in (Behavior.WALK, Behavior.RUN):
         running = behavior is Behavior.RUN
         stride = wave * (14 if running else 8)
@@ -57,9 +68,27 @@ def paint_frame(behavior: Behavior, index: int, clip: Clip) -> QPixmap:
         lift = airborne * 4
         lean = 15 * sin(tau * progress)
         scale_y = 1 + airborne * 0.12 - 0.17 * max(0, (progress - 0.80) / 0.20)
-    elif behavior is Behavior.LOOK:
-        head_shift = sin(tau * progress / 2) * 4
-        lean = -wave * 7
+    elif behavior in (Behavior.HAPPY, Behavior.CELEBRATE, Behavior.SURPRISED):
+        celebrating = behavior is Behavior.CELEBRATE
+        bounce = abs(sin((1.5 if celebrating else 0.5) * tau * progress))
+        if celebrating:
+            bounce *= sin(pi * progress) ** 0.35
+        lift = bounce * (17 if celebrating else 11)
+        scale_y = 1 + bounce * 0.05
+        lean = 12 * wave
+        stride = wave * (9 if celebrating else 3)
+
+    if behavior is Behavior.CELEBRATE:
+        for index, (x, y, color) in enumerate(((37, 40, TEAL), (116, 30, GOLD), (120, 65, BLUSH), (27, 72, GOLD))):
+            radius = abs(sin(tau * progress + index * 0.8)) * sin(pi * progress) * 9
+            sparkle = QPainterPath(QPointF(x, y - radius))
+            for dx, dy in ((0.28, -0.28), (1, 0), (0.28, 0.28), (0, 1),
+                           (-0.28, 0.28), (-1, 0), (-0.28, -0.28)):
+                sparkle.lineTo(x + dx * radius, y + dy * radius)
+            sparkle.closeSubpath()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(color))
+            painter.drawPath(sparkle)
 
     painter.translate(0, -lift)
     tail = QPainterPath(QPointF(55, 113))
@@ -93,9 +122,8 @@ def paint_frame(behavior: Behavior, index: int, clip: Clip) -> QPixmap:
     ellipse(painter, 53, 84, 53, 17, TEAL, OUTLINE)
     ellipse(painter, 61, 92, 15, 13, "#70c8b9", OUTLINE)
 
-    painter.translate(head_shift, 0)
-    paint_ear(painter, 73, 57, -39 - lean + wave * 6, 35)
-    paint_ear(painter, 91, 55, 14 - lean + wave * 8, 39)
+    paint_ear(painter, 64, 58, -21 - lean + wave * 3)
+    paint_ear(painter, 98, 56, 18 - lean + wave * 4)
     gradient = QLinearGradient(70, 49, 91, 95)
     gradient.setColorAt(0, "#ffe28a")
     gradient.setColorAt(1, HONEY)
@@ -105,7 +133,7 @@ def paint_frame(behavior: Behavior, index: int, clip: Clip) -> QPixmap:
     ellipse(painter, 78, 77, 35, 15, CREAM)
     ellipse(painter, 65, 76, 11, 6, BLUSH)
     ellipse(painter, 106, 75, 7, 5, BLUSH)
-    blinking = behavior in (Behavior.IDLE, Behavior.LOOK) and 0.72 < progress < 0.81
+    blinking = behavior is Behavior.IDLE and 0.72 < progress < 0.81
     for x, y, width in ((74, 64, 7), (100, 63, 6)):
         if blinking:
             ellipse(painter, x, y + 5, width, 2, OUTLINE)
@@ -117,7 +145,13 @@ def paint_frame(behavior: Behavior, index: int, clip: Clip) -> QPixmap:
     smile.quadTo(93, 89, 101, 82)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.setPen(QPen(QColor(OUTLINE), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-    painter.drawPath(smile)
+    if behavior is Behavior.SURPRISED:
+        ellipse(painter, 92, 83, 7, 4 + 4 * sin(pi * progress), OUTLINE)
+    elif behavior in (Behavior.HAPPY, Behavior.CELEBRATE) and 0.12 < progress < 0.88:
+        ellipse(painter, 87, 82, 13, 8, OUTLINE)
+        ellipse(painter, 91, 86, 6, 3, BLUSH)
+    else:
+        painter.drawPath(smile)
     painter.restore()
     painter.end()
     return frame

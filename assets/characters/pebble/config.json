@@ -1,0 +1,20 @@
+{
+  "name": "Pebble",
+  "description": "A cheerful penguin with a pink bow, a tiny waddle, and a love of snow days.",
+  "movement_speed": 0.5,
+  "speech": {
+    "idle": [
+      "Hello, snowflake!",
+      "Waddle with me?"
+    ],
+    "walk": [
+      "Waddle, waddle."
+    ],
+    "run": [
+      "Snow speed!"
+    ],
+    "jump": [
+      "Little hop!"
+    ]
+  }
+}

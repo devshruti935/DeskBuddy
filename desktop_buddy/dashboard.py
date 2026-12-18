@@ -1,24 +1,38 @@
 """The companion dashboard and its animated transition from the desktop pet."""
 
+import logging
+import sqlite3
+import sys
+from dataclasses import asdict
+
 from PySide6.QtCore import (
-    QDate,
+    QDateTime,
     QEasingCurve,
     QElapsedTimer,
     QParallelAnimationGroup,
     QPropertyAnimation,
     QRect,
     QRectF,
+    QSignalBlocker,
     Qt,
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QPainter, QPalette
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGraphicsOpacityEffect,
+    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+)
 
-from .behaviors import Behavior
+from . import startup
+from .behaviors import CLIPS, Behavior
+from .character_picker import CharacterPicker
+from .characters import Character
+from .focus_panel import FocusPanel
 from .sprites import Sprites
 from .task_panel import TaskPanel
 from .task_store import TaskStore
+from .themes import DASHBOARD_STYLE, PRESETS, Appearance, palette, valid_accent
 
 
 class BuddyPortrait(QWidget):
@@ -26,6 +40,10 @@ class BuddyPortrait(QWidget):
         super().__init__()
         self.sprites = sprites
         self.facing = 1
+        self.behavior = Behavior.IDLE
+        self.reduced_motion = False
+        self.halo = QColor("#ffe39a")
+        self.halo_inner = QColor("#ffedb7")
         self.clock = QElapsedTimer()
         self.clock.start()
         self.setFixedSize(98, 100)
@@ -36,11 +54,12 @@ class BuddyPortrait(QWidget):
             QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
         )
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#ffe39a"))
+        painter.setBrush(self.halo)
         painter.drawEllipse(QRectF(8, 9, 82, 82))
-        painter.setBrush(QColor("#ffedb7"))
+        painter.setBrush(self.halo_inner)
         painter.drawEllipse(QRectF(15, 16, 68, 68))
-        frame = self.sprites.frame(Behavior.IDLE, self.clock.elapsed())
+        elapsed = CLIPS[self.behavior].duration_ms // 2 if self.reduced_motion else self.clock.elapsed()
+        frame = self.sprites.frame(self.behavior, elapsed)
         if self.facing < 0:
             painter.translate(self.width(), 0)
             painter.scale(-1, 1)
@@ -58,8 +77,12 @@ def centered_rect(anchor: QRect, work_area: QRect, width: int, height: int) -> Q
 
 class Dashboard(QDialog):
     dismissed = Signal()
+    character_requested = Signal(str)
+    stationary_requested = Signal(bool)
+    motion_preference_changed = Signal(bool)
 
-    def __init__(self, sprites: Sprites, task_store: TaskStore):
+    def __init__(self, sprites: Sprites, task_store: TaskStore,
+                 characters: dict[str, Character], character: Character | None):
         flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
         super().__init__(None, flags)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -67,7 +90,25 @@ class Dashboard(QDialog):
         self._closing = False
         self._anchor = QRect()
         self._expanded = QRect()
+        self.characters = characters
+        self.character_id = character.id if character else None
+        self.stationary = False
+        self.task_store = task_store
+        try:
+            self.alert_sound_enabled = task_store.notification_sound()
+        except (OSError, sqlite3.Error):
+            logging.exception("Could not load notification sound setting")
+            self.alert_sound_enabled = False
+        try:
+            self.saved_appearance = Appearance.from_settings(task_store.appearance())
+        except (OSError, sqlite3.Error):
+            logging.exception("Could not read dashboard appearance")
+            self.saved_appearance = Appearance()
+        self._displayed_date = None
         self._build_panel(sprites, task_store)
+        self._apply_appearance(self.saved_appearance)
+        if character:
+            self.show_character(character, sprites)
 
         self.transition = QParallelAnimationGroup(self)
         self._geometry = QPropertyAnimation(self, b"geometry", self.transition)
@@ -78,57 +119,37 @@ class Dashboard(QDialog):
 
         self.refresh = QTimer(self, interval=45)
         self.refresh.timeout.connect(self.portrait.update)
-        self.date_refresh = QTimer(self, interval=15000)
+        self.date_refresh = QTimer(self, interval=1000)
         self.date_refresh.timeout.connect(self._update_date)
+        self.reaction_timer = QTimer(self, singleShot=True)
+        self.reaction_timer.timeout.connect(self._end_reaction)
+        self.reaction_opacity = QGraphicsOpacityEffect(self.reaction_text, opacity=0.0)
+        self.reaction_text.setGraphicsEffect(self.reaction_opacity)
+        self.reaction_fade = QPropertyAnimation(self.reaction_opacity, b"opacity", self)
+        self.reaction_fade.setDuration(2400)
+        self.reaction_fade.setKeyValues([(0, 0.0), (0.12, 1.0), (0.77, 1.0), (1, 0.0)])
+        self.reaction_fade.finished.connect(self.reaction_text.clear)
 
     def _build_panel(self, sprites: Sprites, task_store: TaskStore):
         self.panel = QFrame(self)
         self.panel.setObjectName("panel")
-        self.panel.setStyleSheet("""
-            QFrame#panel { background: #fffaf0; border: 1px solid #dfc58c; border-radius: 24px; }
-            QFrame#dateCard { background: #fff1cc; border: 1px solid #f1d799; border-radius: 16px; }
-            QFrame#taskCard { background: #fffdf7; border: 1px solid #eddcb7; border-radius: 14px; }
-            QLabel { color: #493329; background: transparent; font-family: 'Segoe UI'; }
-            QLabel#brand { font-size: 16px; font-weight: 700; }
-            QLabel#day { font-size: 28px; font-weight: 700; }
-            QLabel#date, QLabel#taskStatus, QLabel#taskEmpty { color: #765b48; font-size: 13px; }
-            QLabel#taskHeading { font-size: 15px; font-weight: 700; }
-            QLabel#taskSection { font-size: 13px; font-weight: 700; padding: 4px 0 1px; }
-            QLabel#taskTitle, QLabel#completedTitle { font-size: 13px; }
-            QLabel#completedTitle { color: #765b48; text-decoration: line-through; }
-            QLabel#taskError { color: #9b3a26; font-size: 12px; }
-            QPushButton#dashboardClose { background: #f4e6c7; border: 1px solid #f4e6c7; border-radius: 15px;
-                          color: #604237; font: 21px 'Segoe UI'; }
-            QPushButton#dashboardClose:hover { background: #ffdc8d; border-color: #ffdc8d; }
-            QPushButton#dashboardClose:focus { border-color: #a06842; }
-            QLineEdit { color: #493329; background: #fffefa; border: 1px solid #e8d6ae;
-                        border-radius: 8px; padding: 7px 9px; font: 13px 'Segoe UI'; }
-            QLineEdit:focus { border-color: #a06842; }
-            QPushButton#taskSave, QPushButton#taskCancel { color: #493329; background: #f9d477;
-                        border: 1px solid #edc66a; border-radius: 8px; padding: 7px 12px;
-                        font: 600 13px 'Segoe UI'; }
-            QPushButton#taskCancel { background: #fffaf0; border-color: #e8d6ae; }
-            QPushButton#taskSave:hover, QPushButton#taskCancel:hover { background: #ffe3a0; }
-            QPushButton#taskSave:focus, QPushButton#taskCancel:focus { border-color: #a06842; }
-            QProgressBar { border: 0; border-radius: 3px; background: #f3e6c7; }
-            QProgressBar::chunk { border-radius: 3px; background: #ba7732; }
-            QScrollArea#taskScroll, QWidget#taskList { background: transparent; }
-            QFrame#taskRow { background: #fff6e0; border: 1px solid #f1e4c7; border-radius: 8px; }
-            QToolButton { color: #765b48; border: 1px solid transparent; border-radius: 6px;
-                          min-width: 24px; min-height: 22px; font: 17px 'Segoe UI'; }
-            QToolButton:hover { background: #f6e7bf; }
-            QToolButton:focus { border-color: #a06842; }
-            QToolButton::menu-indicator { image: none; }
-        """)
         layout = QVBoxLayout(self.panel)
         layout.setContentsMargins(15, 13, 15, 15)
         layout.setSpacing(9)
 
         header = QHBoxLayout()
-        name = "Pikachu" if sprites.is_custom else "Mochi"
-        brand = QLabel(f"{name}'s desk")
-        brand.setObjectName("brand")
-        header.addWidget(brand, 1)
+        title = "Pikachu's desk" if sprites.is_custom else "Desktop Buddy"
+        self.brand = QLabel(title, objectName="brand", textFormat=Qt.TextFormat.PlainText)
+        header.addWidget(self.brand, 1)
+        self.focus_button = QPushButton("Focus session", objectName="focusButton", autoDefault=False)
+        self.focus_button.setMinimumHeight(34)
+        self.focus_button.setMinimumWidth(105)
+        self.focus_button.setToolTip("Open focus timer")
+        self.focus_button.clicked.connect(self._toggle_focus)
+        header.addWidget(self.focus_button)
+        self.settings_button = QPushButton("Settings", objectName="settingsButton", autoDefault=False)
+        self.settings_button.clicked.connect(self._navigate)
+        header.addWidget(self.settings_button)
         self.close_button = QPushButton("\u00d7")
         self.close_button.setObjectName("dashboardClose")
         self.close_button.setFixedSize(30, 30)
@@ -150,23 +171,328 @@ class Dashboard(QDialog):
         self.day.setObjectName("day")
         self.date = QLabel()
         self.date.setObjectName("date")
+        self.clock_label = QLabel(objectName="clock", accessibleName="Local time")
+        self.header_stats = QLabel(objectName="headerStats")
+        self._update_header_stats(0, 0)
         date_text.addStretch()
-        date_text.addWidget(self.day)
+        weekday_row = QHBoxLayout()
+        weekday_row.addWidget(self.day, 1)
+        weekday_row.addWidget(self.clock_label)
+        date_text.addLayout(weekday_row)
         date_text.addWidget(self.date)
+        date_text.addWidget(self.header_stats)
+        self.reaction_text = QLabel(objectName="reactionText")
+        self.reaction_text.setFixedHeight(20)
+        date_text.addWidget(self.reaction_text, alignment=Qt.AlignmentFlag.AlignLeft)
         date_text.addStretch()
         date_row.addLayout(date_text, 1)
         self.portrait = BuddyPortrait(sprites)
         date_row.addWidget(self.portrait)
         layout.addWidget(date_card)
 
+        self.pages = QStackedWidget()
         self.tasks = TaskPanel(task_store)
-        layout.addWidget(self.tasks, 1)
+        self.tasks.progress_changed.connect(self._update_header_stats)
+        self.pages.addWidget(self.tasks)
+        self.focus_page = FocusPanel()
+        self.focus_page.state_changed.connect(self._update_focus_button)
+        self.pages.addWidget(self.focus_page)
+        self.settings_page = self._build_settings_page()
+        self.pages.addWidget(self.settings_page)
+        self.appearance_page = self._build_appearance_page()
+        self.pages.addWidget(self.appearance_page)
+        self.collection_page: CharacterPicker | None = None
+        layout.addWidget(self.pages, 1)
 
     def _update_date(self):
-        today = QDate.currentDate()
+        now = QDateTime.currentDateTime()
+        today = now.date()
+        self.clock_label.setText(now.time().toString("HH:mm"))
         self.day.setText(today.toString("dddd"))
-        self.date.setText(today.toString("d MMMM yyyy"))
-        self.tasks.update_progress(today.toPython())
+        self.date.setText(today.toString("d MMMM yyyy" if self.appearance.full_date else "dd/MM/yyyy"))
+        if today != self._displayed_date:
+            self._displayed_date = today
+            self.tasks.update_progress(today.toPython())
+
+    def _update_header_stats(self, completed: int, total: int):
+        percent = round(100 * completed / total) if total else 0
+        self.header_stats.setText(f"{completed} completed today · {percent}%")
+
+    def _apply_appearance(self, appearance: Appearance):
+        recolor = not hasattr(self, "appearance") or (
+            self.appearance.theme, self.appearance.dark, self.appearance.accent
+        ) != (appearance.theme, appearance.dark, appearance.accent)
+        self.appearance = appearance
+        if recolor:
+            colors = palette(appearance)
+            self.setStyleSheet(DASHBOARD_STYLE.substitute(colors))
+            qt_palette = QPalette(self.palette())
+            for role, token in ((QPalette.ColorRole.Window, "bg"), (QPalette.ColorRole.Base, "card"),
+                                (QPalette.ColorRole.WindowText, "text"), (QPalette.ColorRole.Text, "text"),
+                                (QPalette.ColorRole.Button, "raised"), (QPalette.ColorRole.ButtonText, "text"),
+                                (QPalette.ColorRole.Highlight, "accent"), (QPalette.ColorRole.HighlightedText, "on_accent")):
+                qt_palette.setColor(role, QColor(colors[token]))
+            self.setPalette(qt_palette)
+            self.portrait.halo = QColor(colors["portrait"])
+            self.portrait.halo_inner = QColor(colors["raised"])
+        self.portrait.reduced_motion = appearance.reduced_motion
+        self.portrait.update()
+        self.clock_label.setVisible(appearance.clock)
+        self._update_date()
+
+    def show_character(self, character: Character, sprites: Sprites):
+        self.character_id = character.id
+        self.brand.setText(f"{character.name}'s desk")
+        self.portrait.sprites = sprites
+        self.portrait.clock.restart()
+        self.portrait.update()
+
+    def _select_character(self, character_id: str) -> bool:
+        self.character_requested.emit(character_id)
+        return self.character_id == character_id
+
+    def _build_settings_page(self) -> QFrame:
+        page = QFrame(objectName="taskCard")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(13, 12, 13, 12)
+        layout.setSpacing(10)
+        layout.addWidget(QLabel("Settings", objectName="taskHeading"))
+        launch = QCheckBox("Start Desktop Buddy when I sign in to Windows", objectName="settingsStartup")
+        layout.addWidget(launch)
+        stationary = QCheckBox("Keep buddy in one place", objectName="settingsStationary")
+        layout.addWidget(stationary)
+        alert = QCheckBox("Play reminder and focus chime", objectName="settingsAlertSound")
+        alert.setChecked(self.alert_sound_enabled)
+        layout.addWidget(alert)
+        self.settings_alert_sound = alert
+        collection = QPushButton("Character Collection", objectName="taskCancel", autoDefault=False)
+        collection.clicked.connect(self._show_collection)
+        layout.addWidget(collection, alignment=Qt.AlignmentFlag.AlignLeft)
+        appearance = QPushButton("Appearance", objectName="taskCancel", autoDefault=False)
+        appearance.clicked.connect(self._show_appearance)
+        layout.addWidget(appearance, alignment=Qt.AlignmentFlag.AlignLeft)
+        status = QLabel(objectName="taskError", wordWrap=True)
+        layout.addWidget(status)
+        layout.addStretch()
+        self.settings_startup = launch
+        self.settings_stationary = stationary
+        self.settings_status = status
+
+        def set_launch(enabled):
+            try:
+                startup.set_startup_enabled(enabled)
+            except OSError:
+                logging.exception("Could not update Windows startup")
+                with QSignalBlocker(launch):
+                    launch.setChecked(not enabled)
+                status.setText("Couldn't change Windows startup. Check that Desktop Buddy is in a permanent folder.")
+            else:
+                status.clear()
+
+        def set_stationary(enabled):
+            self.stationary_requested.emit(enabled)
+            with QSignalBlocker(stationary):
+                stationary.setChecked(self.stationary)
+            status.setText("" if self.stationary == enabled else "Couldn't save the movement setting. Try again.")
+
+        def set_alert(enabled):
+            try:
+                self.task_store.set_notification_sound(enabled)
+            except (OSError, sqlite3.Error):
+                logging.exception("Could not save notification sound setting")
+                with QSignalBlocker(alert):
+                    alert.setChecked(self.alert_sound_enabled)
+                status.setText("Couldn't save the chime setting. Try again.")
+            else:
+                self.alert_sound_enabled = enabled
+                status.clear()
+
+        alert.toggled.connect(set_alert)
+        stationary.toggled.connect(set_stationary)
+        launch.toggled.connect(set_launch)
+        return page
+
+    def _show_settings(self):
+        if self.pages.currentWidget() is self.appearance_page:
+            self._apply_appearance(self.saved_appearance)
+        self._show_page(self.settings_page)
+        self._discard_collection()
+        with QSignalBlocker(self.settings_stationary):
+            self.settings_stationary.setChecked(self.stationary)
+        self.settings_status.clear()
+        launch = self.settings_startup
+        if sys.platform == "win32":
+            try:
+                with QSignalBlocker(launch):
+                    launch.setChecked(startup.startup_enabled())
+                launch.setEnabled(True)
+            except OSError:
+                logging.exception("Could not read Windows startup")
+                launch.setEnabled(False)
+                self.settings_status.setText("Couldn't read the Windows startup setting.")
+        else:
+            launch.setEnabled(False)
+            launch.setToolTip("Available on Windows.")
+
+    def _build_appearance_page(self) -> QFrame:
+        page = QFrame(objectName="taskCard")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(13, 12, 13, 12)
+        layout.addWidget(QLabel("Appearance", objectName="taskHeading"))
+        form = QFormLayout()
+        self.theme_choice = QComboBox()
+        self.theme_choice.addItems(PRESETS)
+        self.mode_choice = QComboBox()
+        self.mode_choice.addItems(("Light", "Dark"))
+        self.accent_input = QLineEdit(maxLength=7, placeholderText="Theme default", accessibleName="Custom accent hex colour")
+        self.accent_hue = QSlider(Qt.Orientation.Horizontal, minimum=0, maximum=359, accessibleName="Accent hue")
+        self.accent_swatch = QLabel(accessibleName="Accent preview")
+        self.accent_swatch.setFixedSize(25, 25)
+        accent_row = QHBoxLayout()
+        accent_row.addWidget(self.accent_swatch)
+        accent_row.addWidget(self.accent_hue, 1)
+        self.accent_input.setFixedWidth(103)
+        accent_row.addWidget(self.accent_input)
+        form.addRow(QLabel("Theme"), self.theme_choice)
+        form.addRow(QLabel("Mode"), self.mode_choice)
+        form.addRow(QLabel("Accent"), accent_row)
+        layout.addLayout(form)
+        self.full_date_choice = QCheckBox("Show full written date")
+        self.clock_choice = QCheckBox("Show digital clock")
+        self.motion_choice = QCheckBox("Reduce motion")
+        for control in (self.full_date_choice, self.clock_choice, self.motion_choice):
+            layout.addWidget(control)
+            control.toggled.connect(self._preview_appearance)
+        layout.addStretch()
+        self.appearance_status = QLabel(wordWrap=True, objectName="taskStatus")
+        layout.addWidget(self.appearance_status)
+        self.appearance_apply = QPushButton("Apply", objectName="taskSave", autoDefault=False)
+        self.appearance_apply.clicked.connect(self._save_appearance)
+        layout.addWidget(self.appearance_apply, alignment=Qt.AlignmentFlag.AlignRight)
+        self.theme_choice.currentTextChanged.connect(self._preview_theme)
+        self.mode_choice.currentIndexChanged.connect(self._preview_appearance)
+        self.accent_input.textChanged.connect(self._preview_appearance)
+        self.accent_hue.valueChanged.connect(lambda hue: self.accent_input.setText(QColor.fromHsv(hue, 170, 192).name()))
+        return page
+
+    def _show_appearance(self):
+        saved = self.saved_appearance
+        for widget, setter, value in (
+            (self.theme_choice, self.theme_choice.setCurrentText, saved.theme),
+            (self.mode_choice, self.mode_choice.setCurrentIndex, int(saved.dark)),
+            (self.accent_input, self.accent_input.setText, saved.accent),
+            (self.full_date_choice, self.full_date_choice.setChecked, saved.full_date),
+            (self.clock_choice, self.clock_choice.setChecked, saved.clock),
+            (self.motion_choice, self.motion_choice.setChecked, saved.reduced_motion),
+        ):
+            with QSignalBlocker(widget):
+                setter(value)
+        self._preview_appearance()
+        self._show_page(self.appearance_page)
+
+    def _preview_theme(self, theme: str):
+        if theme == "Midnight Dark":
+            with QSignalBlocker(self.mode_choice):
+                self.mode_choice.setCurrentIndex(1)
+        self._preview_appearance()
+
+    def _preview_appearance(self):
+        accent = self.accent_input.text().lower()
+        valid = valid_accent(accent)
+        self.appearance_apply.setEnabled(valid)
+        if not valid:
+            self.appearance_status.setText("Enter a colour like #7852b4, or clear the field for the theme accent.")
+            return
+        draft = Appearance(self.theme_choice.currentText(), self.mode_choice.currentIndex() == 1, accent,
+                           self.full_date_choice.isChecked(), self.clock_choice.isChecked(), self.motion_choice.isChecked())
+        self._apply_appearance(draft)
+        colors = palette(draft)
+        color = colors["accent"]
+        self.accent_swatch.setStyleSheet(f"background: {color}; border: 1px solid {colors['border']}; border-radius: 5px;")
+        with QSignalBlocker(self.accent_hue):
+            self.accent_hue.setValue(max(0, QColor(color).hue()))
+        self.appearance_status.setText("Live preview · Apply to save")
+
+    def _save_appearance(self):
+        if not self.appearance_apply.isEnabled():
+            return
+        try:
+            self.task_store.set_appearance(asdict(self.appearance))
+        except (OSError, sqlite3.Error):
+            logging.exception("Could not save dashboard appearance")
+            self.appearance_status.setText("Couldn't save appearance. Try again.")
+            return
+        self.saved_appearance = self.appearance
+        self.motion_preference_changed.emit(self.appearance.reduced_motion)
+        self._show_settings()
+
+    def _show_collection(self):
+        self.collection_page = CharacterPicker(
+            self.characters.values(), self.character_id, self._select_character, self.pages,
+        )
+        self.collection_page.applied.connect(self._show_settings)
+        self.pages.addWidget(self.collection_page)
+        self._show_page(self.collection_page)
+
+    def _discard_collection(self):
+        if self.collection_page is not None:
+            self.pages.removeWidget(self.collection_page)
+            self.collection_page.deleteLater()
+            self.collection_page = None
+
+    def _show_page(self, page: QWidget):
+        self.tasks.cancel_subpage()
+        self.pages.setCurrentWidget(page)
+        self.settings_button.setText("Settings" if page is self.tasks else "Back")
+        self._update_focus_button(self.focus_page.session.state, self.focus_page.session.display)
+        self.settings_button.setFocus()
+
+    def _update_focus_button(self, state: str, display: str):
+        on_focus = self.pages.currentWidget() is self.focus_page
+        self.focus_button.setVisible(not on_focus)
+        if state == "running":
+            text = f"Focus {display}"
+        elif state == "paused":
+            text = f"{display} paused"
+        elif state == "complete":
+            text = "Focus done"
+        else:
+            text = "Focus session"
+        self.focus_button.setText(text)
+
+    def _toggle_focus(self):
+        if self.pages.currentWidget() is self.focus_page:
+            self._show_page(self.tasks)
+            return
+        if self.pages.currentWidget() is self.appearance_page:
+            self._apply_appearance(self.saved_appearance)
+        self._show_page(self.focus_page)
+        self._discard_collection()
+
+    def _navigate(self):
+        if self.pages.currentWidget() in (self.settings_page, self.focus_page):
+            self._show_page(self.tasks)
+        else:
+            self._show_settings()
+
+    def react(self, behavior: Behavior, text: str):
+        self.portrait.behavior = behavior
+        self.portrait.clock.restart()
+        self.portrait.update()
+        self.reaction_timer.start(CLIPS[behavior].duration_ms)
+        self.reaction_text.setText(text)
+        self.reaction_fade.stop()
+        if self.appearance.reduced_motion:
+            self.reaction_opacity.setOpacity(1)
+        else:
+            self.reaction_fade.start()
+
+    def _end_reaction(self):
+        if self.appearance.reduced_motion:
+            self.reaction_text.clear()
+        self.portrait.behavior = Behavior.IDLE
+        self.portrait.clock.restart()
+        self.portrait.update()
 
     def _place(self, anchor: QRect, work_area: QRect):
         self._anchor = centered_rect(anchor, work_area, 104, 98)
@@ -175,11 +501,13 @@ class Dashboard(QDialog):
 
     def open_at(self, anchor: QRect, work_area: QRect, facing: int):
         self._closing = False
+        self._show_page(self.tasks)
+        self._discard_collection()
         self._place(anchor, work_area)
         self._update_date()
         self.tasks.reload()
         self.portrait.facing = facing
-        self.portrait.clock.restart()
+        self.react(Behavior.SURPRISED, "Hi there!")
         self.refresh.start()
         self.date_refresh.start()
         self.setGeometry(self._anchor)
@@ -201,11 +529,17 @@ class Dashboard(QDialog):
     def dismiss(self):
         if not self.isVisible() or self._closing:
             return
+        self.tasks.cancel_subpage()
         self._closing = True
         self._animate(self._anchor, 0, 180)
 
     def _animate(self, target: QRect, opacity: float, duration: int):
         self.transition.stop()
+        if self.saved_appearance.reduced_motion:
+            self.setGeometry(target)
+            self.setWindowOpacity(opacity)
+            self._finish_transition()
+            return
         for animation in (self._geometry, self._opacity):
             animation.setDuration(duration)
             animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
@@ -220,12 +554,20 @@ class Dashboard(QDialog):
             self.transition.stop()
             self.refresh.stop()
             self.date_refresh.stop()
+            self.reaction_timer.stop()
+            self.reaction_fade.stop()
+            self.reaction_text.clear()
             self.hide()
+            self._apply_appearance(self.saved_appearance)
             self._closing = False
             self.dismissed.emit()
 
     def reject(self):
-        self.dismiss()
+        if self.pages.currentWidget() is self.tasks:
+            if not self.tasks.cancel_subpage():
+                self.dismiss()
+        else:
+            self._navigate()
 
     def closeEvent(self, event):
         event.ignore()

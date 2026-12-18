@@ -1,0 +1,44 @@
+"""Build a single-file Windows installer containing a portable DeskBuddy bundle."""
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile, ZIP_DEFLATED
+
+ROOT = Path(__file__).resolve().parents[1]
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=ROOT / "website" / "DeskBuddySetup.exe")
+    args = parser.parse_args()
+    bundle = args.bundle.resolve()
+    output = args.output.resolve()
+    if not (bundle / "launch_desktop_buddy.py").exists():
+        parser.error("Build the portable Windows package first.")
+    framework = Path(os.environ["WINDIR"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319"
+    compiler = framework / "csc.exe"
+    if not compiler.exists():
+        parser.error("The Windows .NET Framework C# compiler is required.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="deskbuddy-setup-") as directory:
+        payload = Path(directory) / "payload.zip"
+        with ZipFile(payload, "w", ZIP_DEFLATED, compresslevel=5) as archive:
+            for file in sorted(bundle.rglob("*")):
+                if file.is_file() and "__pycache__" not in file.parts:
+                    archive.write(file, file.relative_to(bundle).as_posix())
+        executable = Path(directory) / output.name
+        subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",
+            "/optimize+", "/win32icon:" + str(ROOT / "packaging" / "DeskBuddy.ico"),
+            "/resource:" + str(ROOT / "packaging" / "DeskBuddy.ico") + ",DeskBuddy.icon",
+            "/reference:Microsoft.CSharp.dll", "/out:" + str(executable), "/resource:" + str(payload) + ",DeskBuddy.payload.zip",
+            "/reference:System.Windows.Forms.dll", "/reference:System.IO.Compression.dll",
+            "/reference:System.IO.Compression.FileSystem.dll", str(ROOT / "packaging" / "DeskBuddySetup.cs")], check=True)
+        import shutil
+        shutil.copy2(executable, output)
+    print(output)
+
+if __name__ == "__main__":
+    main()

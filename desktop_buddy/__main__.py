@@ -1,6 +1,7 @@
 import argparse
 import logging
 import signal
+import sqlite3
 import sys
 from pathlib import Path
 from random import Random
@@ -8,19 +9,20 @@ from random import Random
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Animated desktop buddy with a compact dashboard")
-    parser.add_argument("--sprites", type=Path, default=Path(__file__).resolve().parents[1] / "assets" / "sprites")
+    parser.add_argument("--sprites", type=Path, help="Use a legacy sprite strip directory for this launch")
     parser.add_argument("--seed", type=int, help="Seed the behavior scheduler for repeatable testing")
     args = parser.parse_args()
 
     try:
         from PySide6.QtCore import QStandardPaths
-        from PySide6.QtGui import QCursor
+        from PySide6.QtGui import QCursor, QIcon
         from PySide6.QtWidgets import QApplication
     except ModuleNotFoundError as error:
         if error.name != "PySide6":
             raise
         parser.exit(1, "PySide6 is required. Run: python -m pip install -r requirements.txt\n")
 
+    from .characters import DEFAULT_CHARACTER_ID, FALLBACK_CHARACTER, discover_characters
     from .controller import PetController
     from .sprites import Sprites
     from .task_store import TaskStore
@@ -31,8 +33,29 @@ def main() -> int:
     app.setApplicationName("Desktop Buddy")
     data_dir = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
     signal.signal(signal.SIGINT, lambda *_: app.quit())
-    window = PetWindow(Sprites(args.sprites))
-    controller = PetController(window, Random(args.seed), TaskStore(data_dir / "tasks.sqlite3"))
+    store = TaskStore(data_dir / "tasks.sqlite3")
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    app.setWindowIcon(QIcon(str(assets / "branding" / "DeskBuddy.ico")))
+    characters = discover_characters(assets / "characters")
+    try:
+        selected = store.selected_character()
+    except (OSError, sqlite3.Error):
+        logging.exception("Could not read character preference")
+        selected = None
+    default_sprites = assets / "sprites"
+    if args.sprites is not None or (selected is None and any(default_sprites.glob("*.png"))):
+        sprites = Sprites(args.sprites if args.sprites is not None else default_sprites)
+        character = None
+    else:
+        character = characters.get(selected) or characters.get(DEFAULT_CHARACTER_ID) or FALLBACK_CHARACTER
+        try:
+            sprites = character.load_sprites()
+        except ValueError:
+            logging.exception("Could not load the saved character")
+            character = FALLBACK_CHARACTER
+            sprites = character.load_sprites()
+    window = PetWindow(sprites)
+    controller = PetController(window, Random(args.seed), store, characters=characters, character=character)
     controller.begin(app.screenAt(QCursor.pos()) or app.primaryScreen())
     window.show()
     return app.exec()

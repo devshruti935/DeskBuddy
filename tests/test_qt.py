@@ -1,5 +1,5 @@
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path
 from random import Random
@@ -14,13 +14,16 @@ from desktop_buddy.task_store import TaskStore
 QT_AVAILABLE = find_spec("PySide6") is not None
 if QT_AVAILABLE:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QDate, QEvent, QPoint, QPointF, Qt
+    from PySide6.QtCore import QDate, QDateTime, QEvent, QPoint, QPointF, QTime, Qt
     from PySide6.QtGui import QMouseEvent, QPixmap
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox, QToolButton
+    from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox, QPushButton, QRadioButton, QToolButton
 
+    from desktop_buddy.character_picker import CharacterPicker
+    from desktop_buddy.characters import DEFAULT_CHARACTER_ID, discover_characters
     from desktop_buddy.controller import PetController
-    from desktop_buddy.sprites import Sprites
+    from desktop_buddy.sprites import CHARACTER_CLIPS, Sprites
+    from desktop_buddy.themes import PRESETS, Appearance, contrast, palette
     from desktop_buddy.window import PetWindow
 
 
@@ -32,6 +35,11 @@ class QtTests(TestCase):
         cls.directory = TemporaryDirectory()
         cls.addClassCleanup(cls.directory.cleanup)
         cls.sprites = Sprites(Path(cls.directory.name))
+
+    def setUp(self):
+        sound = patch("desktop_buddy.controller.play_alert")
+        self.alert_mock = sound.start()
+        self.addCleanup(sound.stop)
 
     def test_placeholder_animates_every_behavior(self):
         for behavior, clip in CLIPS.items():
@@ -68,8 +76,7 @@ class QtTests(TestCase):
         self.assertEqual(window.pos().toTuple(), controller.end)
         self.assertEqual(window.behavior, Behavior.IDLE)
         self.assertTrue(controller.next_behavior.isActive())
-        controller.speech.start(1)
-        QTest.qWait(30)
+        controller.speech.timeout.emit()
         self.assertTrue(window.message)
         self.assertGreaterEqual(controller.speech.interval(), 14000)
         window.bubble.setCurrentTime(window.bubble.duration())
@@ -144,6 +151,50 @@ class QtTests(TestCase):
         self.assertFalse(controller.dashboard.isVisible())
         self.assertTrue(controller.next_behavior.isActive())
 
+    def test_petting_hearts_for_every_character(self):
+        characters = discover_characters(Path(__file__).resolve().parents[1] / "assets" / "characters")
+        for character in characters.values():
+            with self.subTest(character=character.id):
+                window = PetWindow(character.load_sprites())
+                self.addCleanup(window.deleteLater)
+                window.reduced_motion = True
+                self.assertTrue(window.hasMouseTracking())
+                self.assertFalse(window._is_pet_pixel(QPointF(1, 1)))
+
+                def move(point, buttons=Qt.MouseButton.NoButton):
+                    self.app.sendEvent(window, QMouseEvent(
+                        QEvent.Type.MouseMove, QPointF(point), QPointF(window.mapToGlobal(point)),
+                        Qt.MouseButton.NoButton, buttons, Qt.KeyboardModifier.NoModifier,
+                    ))
+
+                for facing in (1, -1):
+                    window.facing = facing
+                    window._clear_pet_hearts()
+                    first, second = next(
+                        (QPoint(x, y), QPoint(x + 10, y))
+                        for y in range(40, window.height() - 10, 5)
+                        for x in range(12, window.width() - 22, 5)
+                        if window._is_pet_pixel(QPointF(x, y))
+                        and window._is_pet_pixel(QPointF(x + 10, y))
+                    )
+                    with patch.object(window, "_now_ms", return_value=1000 if facing == 1 else 3000):
+                        move(QPoint(1, 1))
+                        move(first)
+                        move(first)
+                        self.assertFalse(window._hearts)
+                        move(second, Qt.MouseButton.LeftButton)
+                        self.assertFalse(window._hearts)
+                        move(first)
+                        move(second)
+                        self.assertEqual(len(window._hearts), 2)
+                        self.assertTrue(window._heart_timer.isActive())
+                        self.assertFalse(window.grab().isNull())
+                    with patch.object(window, "_now_ms", return_value=2500 if facing == 1 else 4500):
+                        window._advance_hearts()
+                        self.assertFalse(window._hearts)
+                        self.assertFalse(window._heart_timer.isActive())
+                window.close()
+
     def test_dashboard_task_workflow_persists_across_instances(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "tasks.sqlite3"
@@ -183,11 +234,30 @@ class QtTests(TestCase):
             row.findChild(QCheckBox).click()
             self.assertEqual(panel.progress_text.text(), "0 of 2 done today")
             menu = self._task_row(panel, completed.id).findChild(QToolButton).menu()
-            with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.No):
-                menu.actions()[1].trigger()
+            windows = set(self.app.topLevelWidgets())
+            with patch.object(QMessageBox, "exec", side_effect=AssertionError("Unexpected separate popup")):
+                next(action for action in menu.actions() if action.text() == "Delete").trigger()
+            self.assertIs(panel.views.currentWidget(), panel.delete_page)
+            self.assertIs(panel.delete_page.window(), fresh_dashboard)
+            self.assertEqual(set(self.app.topLevelWidgets()), windows)
+            self.assertEqual(panel.delete_title.text(), completed.title)
+            self.assertEqual(len(TaskStore(path).list_tasks()), 2)
+            panel.delete_cancel.click()
+            self.assertIs(panel.views.currentWidget(), panel.list_page)
             self.assertEqual(len(panel.tasks), 2)
-            with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes):
-                menu.actions()[1].trigger()
+            next(action for action in menu.actions() if action.text() == "Delete").trigger()
+            QTest.keyClick(fresh_dashboard, Qt.Key.Key_Escape)
+            self.assertIs(panel.views.currentWidget(), panel.list_page)
+            self.assertTrue(fresh_dashboard.isVisible())
+            self.assertEqual(len(TaskStore(path).list_tasks()), 2)
+            next(action for action in menu.actions() if action.text() == "Delete").trigger()
+            with patch("desktop_buddy.dashboard.startup.startup_enabled", return_value=False):
+                fresh_dashboard.settings_button.click()
+                self.assertIsNone(panel.pending_delete)
+                fresh_dashboard.settings_button.click()
+            next(action for action in menu.actions() if action.text() == "Delete").trigger()
+            panel.delete_confirm.click()
+            self.assertIs(panel.views.currentWidget(), panel.list_page)
             self.assertEqual([task.title for task in TaskStore(path).list_tasks()], ["Review purchase order"])
             self.assertEqual(panel.progress_text.text(), "0 of 1 done today")
 
@@ -215,20 +285,280 @@ class QtTests(TestCase):
                 return widget
         self.fail(f"No task row with ID {task_id}")
 
-    def _open_pet(self, path=None):
+    def test_reaction_changes_on_the_final_completion_and_returns_to_idle(self):
+        window, controller = self._open_pet()
+        for title in ("Confirm dispatch", "Check stock"):
+            controller.task_store.add(title)
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+        dashboard = controller.dashboard
+        panel = dashboard.tasks
+        self.assertEqual(dashboard.portrait.behavior, Behavior.SURPRISED)
+        self.assertEqual(panel.level_text.text(), "Level 1 · 0 XP")
+        self._task_row(panel, panel.tasks[0].id).findChild(QCheckBox).click()
+        self.assertEqual(dashboard.portrait.behavior, Behavior.HAPPY)
+        self.assertEqual(dashboard.reaction_text.text(), "Nice work!")
+        self.assertEqual(panel.xp_bar.value(), 10)
+        self.assertEqual(panel.streak_text.text(), "1-day streak")
+        self.assertFalse(hasattr(panel, "rewards_button"))
+        self._task_row(panel, panel.tasks[0].id).findChild(QCheckBox).click()
+        self.assertEqual(dashboard.portrait.behavior, Behavior.CELEBRATE)
+        self.assertEqual(dashboard.reaction_text.text(), "All tasks done!")
+        dashboard.reaction_timer.stop()
+        dashboard.reaction_timer.timeout.emit()
+        self.assertEqual(dashboard.portrait.behavior, Behavior.IDLE)
+
+    def test_each_character_pack_has_its_own_animation_frames(self):
+        characters = discover_characters(Path(__file__).resolve().parents[1] / "assets" / "characters")
+        self.assertEqual(set(characters), {"miso", "bao", "puff", "pebble", "nori"})
+        initials = {behavior: [] for behavior in CHARACTER_CLIPS}
+        for character in characters.values():
+            self.assertFalse(character.preview().isNull())
+            sprites = character.load_sprites()
+            for behavior in CHARACTER_CLIPS:
+                with self.subTest(character=character.id, behavior=behavior.value):
+                    initial = sprites.frame(behavior, 0).toImage()
+                    animated = sprites.frame(behavior, CLIPS[behavior].duration_ms // 3).toImage()
+                    self.assertTrue(initial.hasAlphaChannel())
+                    frame_size = CELL if character.id == "miso" else CELL * 2
+                    self.assertEqual(initial.size().toTuple(), (frame_size, frame_size))
+                    self.assertNotEqual(initial, animated)
+                    self.assertNotIn(initial, initials[behavior])
+                    initials[behavior].append(initial)
+
+    def test_theme_preview_reverts_and_applied_appearance_survives_reopening(self):
+        window, controller = self._open_pet()
+        dashboard = controller.dashboard
+        store = controller.task_store
+        controller._open_dashboard()
+        initial_style = dashboard.styleSheet()
+        with patch("desktop_buddy.dashboard.startup.startup_enabled", return_value=False):
+            dashboard.settings_button.click()
+            dashboard._show_appearance()
+            dashboard.theme_choice.setCurrentText("Midnight Dark")
+            self.assertTrue(dashboard.appearance.dark)
+            self.assertNotEqual(dashboard.styleSheet(), initial_style)
+            self.assertEqual(store.appearance(), {})
+            dashboard.reject()
+            self.assertEqual(dashboard.styleSheet(), initial_style)
+            dashboard._show_appearance()
+            dashboard.theme_choice.setCurrentText("Sage Green")
+            dashboard.mode_choice.setCurrentIndex(1)
+            dashboard.accent_input.setText("#zzzzzz")
+            self.assertFalse(dashboard.appearance_apply.isEnabled())
+            dashboard.accent_input.setText("#579166")
+            dashboard.clock_choice.setChecked(True)
+            dashboard.full_date_choice.setChecked(False)
+            dashboard.motion_choice.setChecked(True)
+            dashboard.appearance_apply.click()
+        self.assertTrue(window.reduced_motion)
+        self.assertIs(dashboard.pages.currentWidget(), dashboard.settings_page)
+        _, reopened = self._open_pet(store.path)
+        self.assertEqual(reopened.dashboard.saved_appearance, Appearance("Sage Green", True, "#579166", False, True, True))
+        self.assertTrue(reopened.window.reduced_motion)
+
+    def test_header_clock_and_progress_roll_over_to_the_new_day(self):
+        _, controller = self._open_pet()
+        dashboard = controller.dashboard
+        store = controller.task_store
+        today = date.today()
+        store.set_completed(store.add("Finished"), today)
+        store.add("Pending")
+        dashboard.tasks.reload()
+        self.assertEqual(dashboard.header_stats.text(), "1 completed today · 50%")
+        tomorrow = QDate.currentDate().addDays(1)
+        with patch("desktop_buddy.dashboard.QDateTime") as clock:
+            clock.currentDateTime.return_value = QDateTime(tomorrow, QTime(0, 4))
+            dashboard._update_date()
+        self.assertEqual(dashboard.date.text(), tomorrow.toString("d MMMM yyyy"))
+        self.assertEqual(dashboard.day.text(), tomorrow.toString("dddd"))
+        self.assertEqual(dashboard.clock_label.text(), "00:04")
+        self.assertEqual(dashboard.header_stats.text(), "0 completed today · 0%")
+
+    def test_all_presets_keep_readable_text_with_custom_accents(self):
+        for theme in PRESETS:
+            for dark in (False, True):
+                for accent in ("", "#ffffff", "#000000", "#a578ee"):
+                    with self.subTest(theme=theme, dark=dark, accent=accent):
+                        colors = palette(Appearance(theme, dark, accent))
+                        self.assertGreaterEqual(contrast(colors["accent"], colors["on_accent"]), 4.5)
+                        for surface in ("bg", "card", "raised", "hover"):
+                            self.assertGreaterEqual(contrast(colors[surface], colors["muted"]), 4.5)
+                            self.assertGreaterEqual(contrast(colors[surface], colors["text"]), 4.5)
+
+    def test_confirmed_character_switch_saves_only_selection_and_respects_stationary_mode(self):
+        characters = discover_characters(Path(__file__).resolve().parents[1] / "assets" / "characters")
+        window, controller = self._open_pet(characters=characters, character=characters[DEFAULT_CHARACTER_ID])
+        store = controller.task_store
+        task_id = store.add("Review paperwork")
+        store.set_completed(task_id, date.today())
+        store._set_setting("theme", "custom theme")
+        tasks, progress = store.list_tasks(), store.progress(date.today())
+        dashboard = controller.dashboard
+        controller._open_dashboard()
+        windows = set(self.app.topLevelWidgets())
+        with patch("desktop_buddy.dashboard.startup.startup_enabled", return_value=False, create=True):
+            dashboard.settings_button.click()
+            self.assertIs(dashboard.pages.currentWidget(), dashboard.settings_page)
+            self.assertIs(dashboard.settings_page.window(), dashboard)
+            next(button for button in dashboard.settings_page.findChildren(QPushButton)
+                 if button.text() == "Character Collection").click()
+        picker = dashboard.pages.currentWidget()
+        self.assertIsInstance(picker, CharacterPicker)
+        self.assertIs(picker.window(), dashboard)
+        self.assertEqual(set(self.app.topLevelWidgets()), windows)
+        self.assertTrue(picker.findChild(QRadioButton, "character-miso").isChecked())
+        picker.findChild(QRadioButton, "character-nori").click()
+        self.assertIsNone(store.selected_character())
+        with patch("desktop_buddy.dashboard.startup.startup_enabled", return_value=False):
+            picker.confirm.click()
+        self.assertIs(dashboard.pages.currentWidget(), dashboard.settings_page)
+        QTest.keyClick(dashboard, Qt.Key.Key_Escape)
+        self.assertIs(dashboard.pages.currentWidget(), dashboard.tasks)
+        self.assertEqual(TaskStore(store.path).selected_character(), "nori")
+        self.assertEqual(dashboard.brand.text(), "Nori's desk")
+        self.assertIs(window.sprites, dashboard.portrait.sprites)
+        self.assertEqual(store.list_tasks(), tasks)
+        self.assertEqual(store.progress(date.today()), progress)
+        self.assertEqual(store._get_setting("theme"), "custom theme")
+
+        controller._set_stationary(True)
+        self.assertTrue(TaskStore(store.path).stationary())
+        start = window.pos()
+        for _ in range(12):
+            controller._choose_behavior()
+            self.assertIs(window.behavior, Behavior.IDLE)
+            self.assertEqual(window.pos(), start)
+        window.set_behavior(Behavior.IDLE)
+        controller._speak()
+        self.assertIn(window.message, characters["nori"].speech[Behavior.IDLE])
+
+    def test_idle_bubbles_stay_available(self):
+        window, controller = self._open_pet()
+        with patch.object(controller.rng, "choices", return_value=[Behavior.IDLE]) as choose:
+            controller._choose_behavior()
+        self.assertEqual(set(choose.call_args.args[0]), {Behavior.IDLE, Behavior.WALK, Behavior.RUN, Behavior.JUMP})
+        self.assertEqual(window.behavior, Behavior.IDLE)
+        controller._speak()
+        self.assertIn(window.message, ("Hi there!", "Little break?", "You've got this!"))
+        controller._choose_behavior()
+        self.assertEqual(window.behavior, Behavior.IDLE)
+
+    def test_focus_session_continues_while_dashboard_closed_and_reports_completion(self):
+        window, controller = self._open_pet()
+        dashboard = controller.dashboard
+        panel = dashboard.focus_page
+        self.addCleanup(panel.timer.stop)
+        now = [100.0]
+        panel.session._clock = lambda: now[0]
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        dashboard.focus_button.click()
+        self.assertIs(dashboard.pages.currentWidget(), panel)
+        self.assertEqual(panel.countdown.text(), "25:00")
+        panel.duration.setValue(1)
+        panel.start_button.click()
+        self.assertTrue(panel.timer.isActive())
+        now[0] += 15
+        panel._tick()
+        self.assertEqual(panel.countdown.text(), "00:45")
+        panel.start_button.click()
+        self.assertEqual(panel.session.state, "paused")
+        now[0] += 10
+        panel.start_button.click()
+        dashboard.settings_button.click()
+        self.assertIs(dashboard.pages.currentWidget(), dashboard.tasks)
+        self.assertEqual(dashboard.focus_button.text(), "Focus 00:45")
+        dashboard.dismiss()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        self.assertTrue(panel.timer.isActive())
+        now[0] += 45
+        panel._tick()
+        self.assertEqual(window.message, "Focus complete!")
+        self.alert_mock.assert_called_once_with("focus")
+        self.assertFalse(panel.timer.isActive())
+        self.assertEqual(dashboard.focus_button.text(), "Focus done")
+        controller._open_dashboard()
+        dashboard.focus_button.click()
+        self.assertEqual(panel.countdown.text(), "00:00")
+        self.assertEqual(panel.status.text(), "Focus session complete!")
+        panel.reset_button.click()
+        self.assertEqual(panel.countdown.text(), "01:00")
+
+    def test_optional_task_reminder_alerts_while_dashboard_closed(self):
+        window, controller = self._open_pet()
+        dashboard = controller.dashboard
+        task_id = controller.task_store.add("Prepare order")
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        panel = dashboard.tasks
+        panel.reload()
+        action = next(a for a in self._task_row(panel, task_id).findChild(QToolButton).menu().actions()
+                      if a.text() == "Set reminder")
+        action.trigger()
+        self.assertIs(panel.views.currentWidget(), panel.reminder_page)
+        due = (datetime.now() + timedelta(minutes=10)).replace(second=0, microsecond=0)
+        panel.reminder_presets[15].click()
+        quick_due = panel._reminder_datetime()
+        self.assertGreater(quick_due, datetime.now() + timedelta(minutes=14))
+        due = due.replace(hour=13, minute=5) if due.replace(hour=13, minute=5) > datetime.now() else due + timedelta(days=1)
+        panel._set_reminder_datetime(due)
+        self.assertEqual(panel._reminder_datetime(), due)
+        panel.reminder_save.click()
+        self.assertEqual(controller.task_store.list_tasks()[0].reminder_at, due)
+        self.assertIs(panel.views.currentWidget(), panel.list_page)
+        dashboard.dismiss()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        self.assertTrue(controller.reminder_timer.isActive())
+        controller._check_reminders(due)
+        self.assertTrue(controller.reminder_notice.isVisible())
+        self.assertEqual(controller.reminder_notice.items.item(0).text(), "Prepare order")
+        controller._check_reminders(due + timedelta(minutes=1))
+        self.assertEqual(controller.reminder_notice.items.count(), 1)
+        self.alert_mock.assert_called_once_with("reminder")
+        controller.reminder_notice.reject()
+        self.assertFalse(controller.reminder_notice.isVisible())
+        self.assertEqual(controller.reminder_notice.items.count(), 0)
+
+    def test_notification_chime_setting_is_optional_and_persists(self):
+        window, controller = self._open_pet()
+        self.assertTrue(controller.dashboard.alert_sound_enabled)
+        controller._play_completion_alert("focus")
+        self.alert_mock.assert_called_once()
+        controller.dashboard.settings_alert_sound.setChecked(False)
+        self.assertFalse(TaskStore(controller.task_store.path).notification_sound())
+        controller._play_completion_alert("focus")
+        self.alert_mock.assert_called_once()
+        controller.dashboard.settings_alert_sound.setChecked(True)
+        controller._play_completion_alert("focus")
+        self.assertEqual(self.alert_mock.call_count, 2)
+
+    def test_dashboard_has_no_voice_controls(self):
+        window, controller = self._open_pet()
+        dashboard = controller.dashboard
+        self.assertFalse(hasattr(controller, "voice"))
+        self.assertIsNone(dashboard.findChild(QPushButton, "voiceToggle"))
+        self.assertIsNone(dashboard.findChild(QCheckBox, "settingsVoice"))
+        window.say("Miso!")
+        self.assertEqual(window.message, "Miso!")
+
+    def _open_pet(self, path=None, **controller_options):
         if path is None:
             directory = TemporaryDirectory()
             self.addCleanup(directory.cleanup)
             path = Path(directory.name) / "tasks.sqlite3"
         window = PetWindow(self.sprites)
         self.addCleanup(window.deleteLater)
-        controller = PetController(window, Random(3), TaskStore(path))
+        controller = PetController(window, Random(3), TaskStore(path), **controller_options)
         self.addCleanup(controller.dashboard.hide)
         self.addCleanup(controller.dashboard.refresh.stop)
         self.addCleanup(controller.dashboard.date_refresh.stop)
         self.addCleanup(controller.dashboard.transition.stop)
+        self.addCleanup(controller.dashboard.reaction_timer.stop)
+        self.addCleanup(controller.dashboard.reaction_fade.stop)
         self.addCleanup(controller.repaint.stop)
         self.addCleanup(controller.speech.stop)
+        self.addCleanup(controller.reminder_timer.stop)
+        self.addCleanup(controller.reminder_notice.reject)
         self.addCleanup(controller.next_behavior.stop)
         controller.begin(self.app.primaryScreen())
         window.show()

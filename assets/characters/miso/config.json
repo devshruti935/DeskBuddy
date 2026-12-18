@@ -1,0 +1,20 @@
+{
+  "name": "Miso",
+  "description": "A curious cat who treats every desk like a new neighborhood.",
+  "movement_speed": 1.04,
+  "speech": {
+    "idle": [
+      "Prrr. Hello!",
+      "Found a sunbeam!"
+    ],
+    "walk": [
+      "Paws in motion!"
+    ],
+    "run": [
+      "Zoom, meow!"
+    ],
+    "jump": [
+      "Up I go!"
+    ]
+  }
+}

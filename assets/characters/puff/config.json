@@ -1,0 +1,20 @@
+{
+  "name": "Puff",
+  "description": "A shy little ghost who floats by to offer quiet encouragement.",
+  "movement_speed": 0.95,
+  "speech": {
+    "idle": [
+      "Boo... hi!",
+      "You can do it!"
+    ],
+    "walk": [
+      "Just floating."
+    ],
+    "run": [
+      "Whoooosh!"
+    ],
+    "jump": [
+      "Up, up, boo!"
+    ]
+  }
+}

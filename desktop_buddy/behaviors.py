@@ -7,7 +7,9 @@ class Behavior(Enum):
     WALK = "walk"
     RUN = "run"
     JUMP = "jump"
-    LOOK = "look"
+    SURPRISED = "surprised"
+    HAPPY = "happy"
+    CELEBRATE = "celebrate"
 
 
 @dataclass(frozen=True)
@@ -16,13 +18,19 @@ class Clip:
     fps: int
     loop: bool = True
 
+    @property
+    def duration_ms(self) -> int:
+        return self.frames * 1000 // self.fps
+
 
 CLIPS = {
     Behavior.IDLE: Clip(36, 18),
     Behavior.WALK: Clip(16, 24),
     Behavior.RUN: Clip(12, 30),
     Behavior.JUMP: Clip(18, 24, loop=False),
-    Behavior.LOOK: Clip(26, 20, loop=False),
+    Behavior.SURPRISED: Clip(18, 24, loop=False),
+    Behavior.HAPPY: Clip(26, 24, loop=False),
+    Behavior.CELEBRATE: Clip(48, 24, loop=False),
 }
 
 CELL = 144

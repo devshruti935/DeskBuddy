@@ -1,13 +1,29 @@
 """Transparent companion window and sprite / bubble painting."""
 
+from dataclasses import dataclass
 from math import sin, tau
 
-from PySide6.QtCore import QEasingCurve, QElapsedTimer, QPoint, Property, QPropertyAnimation, QRectF, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QElapsedTimer, QPoint, QPointF, Property, QPropertyAnimation, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
-from .behaviors import BUBBLE_SPACE, PET_SIZE, WINDOW_HEIGHT, WINDOW_WIDTH, Behavior
+from .behaviors import BUBBLE_SPACE, CLIPS, PET_SIZE, WINDOW_HEIGHT, WINDOW_WIDTH, Behavior
 from .sprites import Sprites
+
+
+HEART_LIFETIME_MS = 1200
+PET_STROKE_DISTANCE = 7
+HEART_INTERVAL_MS = 170
+
+
+@dataclass(frozen=True)
+class PetHeart:
+    x: float
+    y: float
+    born: int
+    drift: float
+    size: float
+    color: str
 
 
 class PetWindow(QWidget):
@@ -25,12 +41,24 @@ class PetWindow(QWidget):
         self.setWindowTitle("Desktop Buddy")
         self.setFixedSize(WINDOW_WIDTH, WINDOW_HEIGHT)
         self.sprites = sprites
+        self.reduced_motion = False
         self.behavior = Behavior.IDLE
         self.facing = 1
         self._press_at = None
         self._press_position = QPoint()
         self._dragging = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+        self._pet_clock = QElapsedTimer()
+        self._pet_clock.start()
+        self._pet_anchor = None
+        self._pet_distance = 0
+        self._last_heart_at = -HEART_INTERVAL_MS
+        self._hearts: list[PetHeart] = []
+        self._hit_frame_key = None
+        self._hit_image = None
+        self._heart_timer = QTimer(self, interval=33)
+        self._heart_timer.timeout.connect(self._advance_hearts)
         self.frame_clock = QElapsedTimer()
         self.frame_clock.start()
         self.message = ""
@@ -73,6 +101,7 @@ class PetWindow(QWidget):
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
+        self._clear_pet_hearts()
         self._press_at = event.globalPosition().toPoint()
         self._press_position = self.pos()
         self._dragging = False
@@ -81,6 +110,10 @@ class PetWindow(QWidget):
 
     def mouseMoveEvent(self, event):
         if self._press_at is None:
+            if event.buttons() == Qt.MouseButton.NoButton:
+                self._pet_move(event.position(), event.globalPosition().toPoint())
+            else:
+                self._reset_pet_stroke()
             return super().mouseMoveEvent(event)
         self._update_drag(event.globalPosition().toPoint())
         event.accept()
@@ -105,19 +138,127 @@ class PetWindow(QWidget):
         self.setCursor(Qt.CursorShape.ClosedHandCursor)
         self.dragged.emit(self._press_position + delta)
 
+    def _current_frame(self):
+        elapsed = CLIPS[self.behavior].duration_ms // 2 if self.reduced_motion else self.frame_clock.elapsed()
+        return self.sprites.frame(self.behavior, elapsed)
+
+    def _sprite_rect(self):
+        return QRectF((self.width() - PET_SIZE) / 2, BUBBLE_SPACE, PET_SIZE, PET_SIZE)
+
+    def _is_pet_pixel(self, position: QPointF) -> bool:
+        target = self._sprite_rect()
+        if not target.contains(position):
+            return False
+        frame = self._current_frame()
+        key = frame.cacheKey()
+        if self._hit_frame_key != key:
+            self._hit_frame_key = key
+            self._hit_image = frame.toImage()
+        image = self._hit_image
+        if image is None or image.isNull():
+            return False
+        x = (position.x() - target.x()) / target.width()
+        y = (position.y() - target.y()) / target.height()
+        column = min(image.width() - 1, max(0, int(x * image.width())))
+        if self.facing < 0:
+            column = image.width() - 1 - column
+        row = min(image.height() - 1, max(0, int(y * image.height())))
+        return image.pixelColor(column, row).alpha() > 40
+
+    def _now_ms(self):
+        return self._pet_clock.elapsed()
+
+    def _reset_pet_stroke(self):
+        self._pet_anchor = None
+        self._pet_distance = 0
+
+    def _pet_move(self, local: QPointF, global_position: QPoint):
+        # Require real cursor movement on opaque artwork, not stationary hover,
+        # transparent window padding, speech bubbles, or a moving pet under the cursor.
+        if not self._is_pet_pixel(local):
+            self._reset_pet_stroke()
+            return
+        if self._pet_anchor is None:
+            self._pet_anchor = global_position
+            return
+        delta = (global_position - self._pet_anchor).manhattanLength()
+        self._pet_anchor = global_position
+        if not delta:
+            return
+        self._pet_distance += delta
+        now = self._now_ms()
+        if self._pet_distance < PET_STROKE_DISTANCE or now - self._last_heart_at < HEART_INTERVAL_MS:
+            return
+        self._last_heart_at = now
+        self._pet_distance = 0
+        y = max(BUBBLE_SPACE + 10, local.y() - 8)
+        x = local.x()
+        self._hearts.extend((
+            PetHeart(max(10, x - 9), y, now, -10, 11, "#f45c87"),
+            PetHeart(min(self.width() - 10, x + 10), y + 4, now, 13, 8, "#ff94ad"),
+        ))
+        self._hearts = self._hearts[-12:]
+        self._heart_timer.start()
+        self.update()
+
+    def _advance_hearts(self):
+        now = self._now_ms()
+        self._hearts = [heart for heart in self._hearts if now - heart.born < HEART_LIFETIME_MS]
+        if not self._hearts:
+            self._heart_timer.stop()
+        self.update()
+
+    def _clear_pet_hearts(self):
+        self._reset_pet_stroke()
+        self._hearts.clear()
+        self._heart_timer.stop()
+        self.update()
+
+    def leaveEvent(self, event):
+        self._reset_pet_stroke()
+        super().leaveEvent(event)
+
+    def hideEvent(self, event):
+        self._clear_pet_hearts()
+        super().hideEvent(event)
+
+    def _paint_hearts(self, painter):
+        now = self._now_ms()
+        for heart in self._hearts:
+            progress = (now - heart.born) / HEART_LIFETIME_MS
+            if not 0 <= progress < 1:
+                continue
+            drift = 0 if self.reduced_motion else progress
+            x = max(8, min(self.width() - 8, heart.x + heart.drift * drift))
+            y = max(12, heart.y - 37 * drift)
+            painter.save()
+            painter.setOpacity(min(1.0, (1 - progress) / .38))
+            painter.translate(x, y)
+            painter.scale(heart.size, heart.size)
+            shape = QPainterPath(QPointF(0, .49))
+            shape.cubicTo(-.12, .32, -.58, .03, -.49, -.24)
+            shape.cubicTo(-.44, -.48, -.14, -.55, 0, -.31)
+            shape.cubicTo(.14, -.55, .44, -.48, .49, -.24)
+            shape.cubicTo(.58, .03, .12, .32, 0, .49)
+            shape.closeSubpath()
+            painter.setPen(QPen(QColor("#fff3f7"), .09))
+            painter.setBrush(QColor(heart.color))
+            painter.drawPath(shape)
+            painter.restore()
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHints(
             QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
         )
-        frame = self.sprites.frame(self.behavior, self.frame_clock.elapsed())
+        frame = self._current_frame()
         painter.save()
         if self.facing < 0:
             painter.translate(self.width(), 0)
             painter.scale(-1, 1)
-        target = QRectF((self.width() - PET_SIZE) / 2, BUBBLE_SPACE, PET_SIZE, PET_SIZE)
-        painter.drawPixmap(target, frame, QRectF(frame.rect()))
+        painter.drawPixmap(self._sprite_rect(), frame, QRectF(frame.rect()))
         painter.restore()
+        self._paint_hearts(painter)
         if self.message:
             self._paint_bubble(painter)
 

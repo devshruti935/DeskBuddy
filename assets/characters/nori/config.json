@@ -1,0 +1,20 @@
+{
+  "name": "Nori",
+  "description": "An adventurous husky who is always ready for one more lap.",
+  "movement_speed": 1.15,
+  "speech": {
+    "idle": [
+      "Adventure time!",
+      "Woof! I'm here."
+    ],
+    "walk": [
+      "Trail this way!"
+    ],
+    "run": [
+      "Snow zoomies!"
+    ],
+    "jump": [
+      "Airborne! Awoo!"
+    ]
+  }
+}

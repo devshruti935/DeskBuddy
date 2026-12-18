@@ -1,0 +1,20 @@
+{
+  "name": "Bao",
+  "description": "A laid-back panda who takes the scenic route and loves snack breaks.",
+  "movement_speed": 0.83,
+  "speech": {
+    "idle": [
+      "Snack break?",
+      "One step at a time."
+    ],
+    "walk": [
+      "Strolling along."
+    ],
+    "run": [
+      "Bamboo sprint!"
+    ],
+    "jump": [
+      "Big hop!"
+    ]
+  }
+}
