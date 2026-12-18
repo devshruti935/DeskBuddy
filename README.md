@@ -9,7 +9,7 @@
 <p align="center"><strong>Version 1.4 · Windows 10 / 11 · 64-bit</strong></p>
 
 <p align="center">
-  <a href="website/index.html"><strong>Visit the DeskBuddy website &amp; download the app</strong></a>
+  <a href="https://deskbuddy-seven.vercel.app/"><strong>Visit the DeskBuddy website &amp; download the app</strong></a>
 </p>
 
 ---
