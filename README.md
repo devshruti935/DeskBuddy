@@ -1,104 +1,82 @@
-# Desktop Buddy
+<p align="center">
+  <img src="website/assets/logo.png" alt="DeskBuddy logo" width="180">
+</p>
 
-A small animated companion for the Windows desktop. It walks, runs, jumps, and occasionally shows a speech bubble. The transparent, frameless window stays above normal applications and starts on the monitor under the pointer. Right-click the pet to exit, or press Ctrl+C in the terminal that launched it.
+<h1 align="center">DeskBuddy</h1>
 
-Click the pet to expand its dashboard and see the current day, date, and animated portrait. Close it with the × button or Esc to resume roaming. Drag the pet to move it to a different spot on the desktop. Gently move your cursor back and forth over the pet without pressing a mouse button to see floating hearts.
+<p align="center"><strong>Your desktop, with a little company.</strong></p>
+<p align="center">An animated desktop companion that helps you stay organized, focused, and productive.</p>
+<p align="center"><strong>Version 1.4 · Windows 10 / 11 · 64-bit</strong></p>
 
-Miso the cat is the default pet. You can select another pet in Character Collection.
+<p align="center">
+  <a href="website/index.html"><strong>Visit the DeskBuddy website &amp; download the app</strong></a>
+</p>
 
-## Install and run
+---
 
-Use 64-bit Python 3.10 or later. Open PowerShell in the project folder and run:
+## About DeskBuddy
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m desktop_buddy
-```
+DeskBuddy brings a little personality to your Windows desktop. Choose a companion that walks, runs, jumps, and keeps you company while you work or study. Click your buddy to open a simple productivity dashboard, or gently move your cursor over it to make floating hearts appear.
 
-For a repeatable sequence, pass `--seed 42`. To use a different sprite directory, pass `--sprites "C:\path\to\sprites"`.
+## Features
 
-## Tasks
+- **Animated desktop companions** — Five unique characters with their own animations and personalities.
+- **Petting interaction** — Stroke any buddy with your cursor to see floating pink hearts.
+- **Task management** — Add, edit, complete, and review tasks with a daily progress indicator.
+- **Task reminders** — Choose quick presets (15 minutes, 30 minutes, or 1 hour) or set a custom date and time.
+- **Focus sessions** — Set a countdown from 1 to 180 minutes, with quick 5-, 25-, and 50-minute presets. Pause, resume, or reset whenever you need.
+- **Optional notification chimes** — Distinct sounds for task reminders and completed focus sessions. No character voices.
+- **Custom appearance** — Choose light or dark mode, themes, custom accent colours, and reduced motion.
+- **Desktop interaction** — Drag your buddy to a new spot, let it roam, or keep it in one place.
+- **Windows startup** — Optionally launch DeskBuddy when you sign in.
+- **Private and local** — No account required. Tasks and preferences are stored on your computer.
 
-- Enter a task and press **Enter** or click **Add**.
-- Check a task to move it to **Completed**. Uncheck it to put it back in **Pending**.
-- Open a task's three-dot menu to **Edit** or **Delete** it.
-- Daily progress includes all pending tasks and tasks completed today. Older completions stay visible in **Completed**.
+## Meet the buddies
 
-The app automatically stores tasks in the local SQLite database at `%LOCALAPPDATA%\Desktop Buddy\tasks.sqlite3` on Windows.
+| Miso | Bao | Nori | Puff | Pebble |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="website/assets/miso.png" width="110" alt="Miso the cat"> | <img src="website/assets/bao.png" width="110" alt="Bao the panda"> | <img src="website/assets/nori.png" width="110" alt="Nori the husky"> | <img src="website/assets/puff.png" width="110" alt="Puff the ghost"> | <img src="website/assets/pebble.png" width="110" alt="Pebble the penguin"> |
+| Curious cat | Laid-back panda | Adventurous husky | Friendly ghost | Cheerful penguin |
 
-## Task reminders
+Switch characters anytime from **Settings → Character Collection**. Your tasks and preferences stay with you.
 
-Open a pending task's three-dot menu and choose **Set reminder**. Choose In 15 min, In 30 min, or In 1 hour, or set a date and time using the hour/minute and AM/PM controls, then save. The same menu lets you edit or remove it. A dismissible task reminder appears even while your buddy is roaming. Reminders due while the app is closed appear the next time DeskBuddy starts. Completing or deleting a task cancels its reminder.
+## App preview
 
-## Focus sessions
+| Dashboard | Focus session | Task reminder |
+| :---: | :---: | :---: |
+| <img src="website/assets/dashboard.png" width="230" alt="DeskBuddy dashboard"> | <img src="website/assets/focus.png" width="230" alt="Focus session timer"> | <img src="website/assets/reminder.png" width="230" alt="Task reminder editor"> |
 
-Click **Focus** in the dashboard to open the countdown timer. Pick 5, 25 or 50 minutes, or enter any duration from 1 to 180 minutes. Start, pause, resume or reset the session. The timer continues running while the dashboard is closed, and the pet displays a completion message. A session lasts only while DeskBuddy is running.
+## Download and installation
 
-By default, task reminders and focus completion play separate custom MP3 alerts from `assets/notifications` when the files are available (see that directory for exact names). The Windows notification chime is the fallback. To keep all notifications silent, turn off **Play reminder and focus chime** in Settings. Voice clips and other sound effects are not included.
+**[Open the DeskBuddy download website](website/index.html)**
 
-## XP, levels, and streaks
+1. Open the website in your browser and click **Download for Windows**.
+2. Run the downloaded `DeskBuddySetup.exe` installer and confirm installation.
+3. Double-click the new **DeskBuddy** logo shortcut on your desktop.
+4. Choose your favourite buddy and get started!
 
-Earn 10 XP the first time you complete a task and level up every 50 XP. The streak counts consecutive days with a first-time task completion. Yesterday's streak stays active until the end of today, giving you time to extend it.
+**System requirements:** Windows 10 or 11, 64-bit. No separate Python installation or administrator access is needed.
 
-Existing completed tasks count toward progress. Reopening or deleting a completed task preserves the XP and streak history it already earned.
+Close an older version before installing the update. Version 1.4 installs separately and updates the desktop shortcut while preserving existing tasks and settings. If you enabled Windows startup in an older version, switch it off and back on in the new app.
 
-## Reactions
+> The installer is unsigned, so Windows may display a publisher or SmartScreen warning. Only run it if you trust the source.
 
-The pet reacts to clicks, cheers when you finish a task, and celebrates after you finish the last pending task. While roaming, the pet sometimes offers encouragement.
+The download page is included locally in the `website` folder. Open `website/index.html` directly in a browser; the installer and assets must remain beside it. If you cloned only the source, the EXE must be built or supplied separately.
 
-## Settings and Windows startup
+## How to use DeskBuddy
 
-Open **Settings** on the dashboard to enable **Start Desktop Buddy when I sign in to Windows**. Startup is off by default and applies to your Windows account. Keep the app in a permanent folder before enabling it. If you move the app, switch startup off and on again to update its path. Switch startup off before removing the app.
+| Action | What happens |
+| --- | --- |
+| Click your buddy | Open the dashboard |
+| Move your cursor gently over it | Pet it and see hearts float |
+| Click and drag | Move the buddy |
+| Click **Focus** | Start or manage your focus timer |
+| Open a task's three-dot menu | Edit, delete, or set a reminder |
+| Press **Esc** or close the dashboard | Return to desktop roaming |
+| Right-click your buddy | Exit DeskBuddy |
 
-## Character Collection
+Focus sessions continue while the dashboard is closed, as long as DeskBuddy is running. Reminders that become due while the app is closed appear the next time you launch it.
 
-Open **Settings → Character Collection** to preview the pets. Select a card's radio button and click **Use** to switch the desktop pet and dashboard portrait. The chosen pet is remembered when you restart, and your tasks, XP, and streaks carry over. Enable **Keep buddy in one place** in Settings to stop autonomous travel while keeping drag-and-drop and idle activities.
+## For developers
 
-The `--sprites` option still opens a legacy strip directory for that launch. To add a pet to the permanent collection, follow the [character pack guide](assets/characters/README.md).
-
-## Dashboard appearance
-
-Open **Settings → Appearance** to preview a theme, pick Light or Dark mode, or choose a custom accent with the hue slider or a hex value. Click **Apply** to save. **Back** or **Esc** restores the saved appearance. The header always shows the local date and daily task progress. Choose the written or compact date format, and turn the digital clock on if you want it. **Reduce motion** simplifies transitions and sprite motion and skips autonomous running and jumping.
-
-## Build the Windows app
-
-On Windows, with the project environment set up, run:
-
-```powershell
-.\.venv\Scripts\python.exe packaging\build_windows.py
-```
-
-Open `dist\DesktopBuddy\Start-DesktopBuddy.cmd` to launch. Keep the whole `DesktopBuddy` folder together. It includes Python, Qt, and the assets the app uses. To keep an existing build, pass `--output dist\DesktopBuddy-next`.
-
-## How it moves
-
-- A state machine schedules one behavior at a time. Walking and running use randomized destinations and speeds with eased starts and stops. Jumping follows a bounded arc.
-- The renderer advances sprite frames from an elapsed clock and mirrors them when the pet changes direction.
-- The pet uses each monitor’s available work area, including taskbar offsets. It can cross adjacent displays where the full window fits across a continuous seam. Disjoint or incompatible layouts keep it on its current display. Display changes trigger a fresh bounds check.
-- Speech starts after roughly 4–8 seconds, then appears every 14–32 seconds. Lines depend on the current behavior and each bubble fades away after about three seconds.
-
-## Verify the desktop buddy
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-The tests cover movement, dashboard interactions, task persistence, completion reactions, speech bubbles, and settings. Tests that need PySide6 skip if it is unavailable. To run against the native Windows Qt platform, set `$env:QT_QPA_PLATFORM = 'windows'` before launching the tests.
-
-For a Windows desktop check, launch the buddy, place a normal application window underneath it, and watch a few movement and speech cycles. Click while the buddy is moving and verify that the panel opens. Close it with Esc or the × button and check that roaming resumes. Try dragging it to a screen edge and use right-click to exit. On a multi-monitor setup, start it from each display and check that it stays inside the work areas.
-
-## Download website
-
-Open `website/index.html` in a browser. The static site is designed to be kept together with its `assets` folder and `DeskBuddySetup.exe`. Upload the complete folder to a static web host that permits EXE downloads if you want to make the page public.
-
-To generate the installer and refresh the screenshots on Windows:
-
-```powershell
-.\.venv\Scripts\python.exe packaging\build_windows.py --output dist\DesktopBuddy-release
-.\.venv\Scripts\python.exe packaging\build_installer.py --bundle dist\DesktopBuddy-release
-$env:QT_QPA_PLATFORM = 'windows'
-.\.venv\Scripts\python.exe -m packaging.generate_site_assets
-```
-
-The 64-bit installer bundles Python, Qt and the character assets and extracts the app to the current user's LocalAppData folder. It is not code-signed; Windows may display a publisher warning. The installer creates a DeskBuddy desktop shortcut with the DeskBuddy logo, so you can reopen the app with a double-click. Version 1.4 installs separately from older versions and refreshes the desktop shortcut. Exit the old app before running the updated installer; existing local tasks and settings are retained.
+See [Development and build instructions](docs/DEVELOPMENT.md) for running from source, building the installer, and testing.
