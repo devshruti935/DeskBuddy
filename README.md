@@ -9,7 +9,7 @@
 <p align="center"><strong>Version 1.4 · Windows 10 / 11 · 64-bit</strong></p>
 
 <p align="center">
-  <a href="website/index.html"><strong>Visit the DeskBuddy website &amp; download the app</strong></a>
+  <a href="https://deskbuddy-seven.vercel.app/"><strong>Visit the DeskBuddy website &amp; download the app</strong></a>
 </p>
 
 ---
@@ -48,7 +48,7 @@ Switch characters anytime from **Settings → Character Collection**. Your tasks
 
 ## Download and installation
 
-**[Open the DeskBuddy download website](website/index.html)**
+**[Open the DeskBuddy download website](https://deskbuddy-seven.vercel.app/)**
 
 1. Open the website in your browser and click **Download for Windows**.
 2. Run the downloaded `DeskBuddySetup.exe` installer and confirm installation.
