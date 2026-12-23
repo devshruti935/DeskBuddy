@@ -23,13 +23,22 @@ $env:QT_QPA_PLATFORM = 'windows'
 .\.venv\Scripts\python.exe -m packaging.generate_site_assets
 ```
 
-Launch the portable build using `dist\DesktopBuddy-next\Start-DesktopBuddy.cmd`. Keep the entire directory together. The installer is written to `website\DeskBuddySetup.exe`; open `website\index.html` locally or deploy the complete website folder to a static host that permits EXE downloads. The installer is not tracked by Git.
+Launch the portable build using `dist\DesktopBuddy-next\Start-DesktopBuddy.cmd`. Keep the entire directory together. The installer and SHA-256 release manifest are written to `website\DeskBuddySetup.exe` and `website\update.json`; open `website\index.html` locally or deploy the complete website folder to a static host that permits EXE downloads. The download installer is tracked by Git in the website folder; use a separate output path to test an installer before replacing the release artifact.
 
-When releasing a new version, update the versioned install directory in `packaging/DeskBuddySetup.cs` and the version and download size displayed on the website and main README.
+When releasing a new version, update `__version__` in `desktop_buddy/__init__.py` and the version and download size displayed on the website and main README. The installer build uses the Python version value for its install directory. Close existing installed DeskBuddy instances before installation. A same-version repair stages and validates the new bundle before swapping folders and keeps the previous installation as a rollback copy; older version folders are not removed.
+
+## Publishing updates
+
+1. Set a higher numeric `__version__` in `desktop_buddy/__init__.py` (for example, `1.6` or `1.5.1`).
+2. Build a fresh portable bundle and installer using the commands above. The installer build reads the bundled version and automatically generates `website/update.json` containing the exact installer size and SHA-256 checksum.
+3. Update version and size labels in the website and README, then deploy the complete `website` folder to the existing official HTTPS host (`https://deskbuddy-seven.vercel.app/`). Publish the installer and manifest in the same deployment; never edit the checksum manually.
+4. Users with the updater receive a prompt at startup or when they choose **Check for updates**. They must approve download and installation. Versions without the updater need one manual installation first.
+
+For staging, pass `--output dist/DeskBuddySetup-test.exe --manifest dist/update-test.json` to `build_installer.py`. Test the bundle and manifest before copying them to the website. The updater uses a fixed HTTPS origin, rejects redirects, and verifies the exact length and SHA-256 checksum; the checksum is not a digital signature, and installers remain unsigned. Protect the hosting and release accounts. Test a live update on a clean Windows test profile before publishing broadly.
 
 ## Local data and character assets
 
-Tasks and settings are stored in a SQLite database at `%LOCALAPPDATA%\Desktop Buddy\tasks.sqlite3`. To add or edit a character pack, see [the character pack guide](../assets/characters/README.md).
+Tasks and settings are stored in a SQLite database at `%LOCALAPPDATA%\Desktop Buddy\tasks.sqlite3`. A lock file in the same folder prevents duplicate launches. Use Settings to back up or restore this database; a pre-restore recovery snapshot is stored alongside it. To add or edit a character pack, see [the character pack guide](../assets/characters/README.md).
 
 The roaming state machine schedules one behaviour at a time. Sprite animations use an elapsed clock and mirror when direction changes. The pet respects available monitor work areas. Cursor petting checks visible sprite pixels and emits temporary heart particles; mouse clicks and drags remain separate.
 

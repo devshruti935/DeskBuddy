@@ -1,11 +1,13 @@
 """SQLite persistence for the dashboard task list."""
 
 import json
+import os
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 MAX_TITLE_LENGTH = 160
@@ -59,6 +61,64 @@ class TaskStore:
             """)
             yield connection
 
+    def backup(self, destination: Path) -> Path:
+        """Take a consistent SQLite snapshot without copying a live journal."""
+        destination = Path(destination).resolve()
+        if destination == self.path.resolve() or (destination.exists() and self.path.exists()
+                                                   and destination.samefile(self.path)):
+            raise ValueError("Choose a backup file separate from the active database.")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=destination.parent, prefix=".deskbuddy-", suffix=".sqlite3", delete=False) as tmp:
+            temporary = Path(tmp.name)
+        try:
+            with self._connect() as source, closing(sqlite3.connect(temporary)) as target:
+                source.backup(target)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return destination
+
+    @staticmethod
+    def _validate_backup(connection):
+        connection.execute("PRAGMA trusted_schema = OFF")
+        if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise ValueError("This database is damaged.")
+        expected = {"tasks": {"id", "title", "completed_on"},
+                    "task_reminders": {"task_id", "due_at", "notified"},
+                    "settings": {"name", "value"},
+                    "task_completions": {"task_id", "earned_on"}}
+        tables = {name: kind for name, kind in connection.execute(
+            "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view', 'trigger') AND name NOT LIKE 'sqlite_%'")}
+        if "tasks" not in tables or any(name not in expected or kind != "table" for name, kind in tables.items()):
+            raise ValueError("This is not a supported DeskBuddy backup.")
+        for table in tables:
+            columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+            if not expected[table].issubset(columns):
+                raise ValueError("This is not a supported DeskBuddy backup.")
+        for title, completed in connection.execute("SELECT title, completed_on FROM tasks"):
+            TaskStore._title(title)
+            if completed:
+                date.fromisoformat(completed)
+        if "task_reminders" in tables:
+            for (due,) in connection.execute("SELECT due_at FROM task_reminders"):
+                datetime.fromisoformat(due)
+        if "task_completions" in tables:
+            for (earned,) in connection.execute("SELECT earned_on FROM task_completions"):
+                date.fromisoformat(earned)
+
+    def restore(self, source: Path) -> Path:
+        """Restore a validated backup and retain a recovery copy of current data."""
+        source = Path(source).resolve()
+        if not source.is_file() or source == self.path.resolve() or (self.path.exists() and source.samefile(self.path)):
+            raise ValueError("Choose an existing, separate DeskBuddy backup.")
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=1.0)) as backup:
+            self._validate_backup(backup)
+            recovery = self.path.parent / ("before-restore-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".sqlite3")
+            self.backup(recovery)
+            with closing(sqlite3.connect(self.path, timeout=1.0)) as target:
+                backup.backup(target)
+        return recovery
+
     @staticmethod
     def _ensure_settings(connection):
         connection.execute("""
@@ -94,6 +154,12 @@ class TaskStore:
 
     def set_stationary(self, enabled: bool):
         self._set_setting("stationary", "1" if enabled else "0")
+
+    def automatic_updates(self) -> bool:
+        return self._get_setting("automatic_updates") != "0"
+
+    def set_automatic_updates(self, enabled: bool):
+        self._set_setting("automatic_updates", "1" if enabled else "0")
 
     def notification_sound(self) -> bool:
         return self._get_setting("notification_sound") != "0"

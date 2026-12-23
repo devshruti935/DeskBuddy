@@ -541,6 +541,73 @@ class QtTests(TestCase):
         window.say("Miso!")
         self.assertEqual(window.message, "Miso!")
 
+    def test_hide_show_and_pause_leave_productivity_running(self):
+        window, controller = self._open_pet()
+        controller.dashboard.focus_page._toggle()
+        controller.hide_buddy()
+        self.assertTrue(controller.hidden)
+        self.assertFalse(window.isVisible())
+        self.assertFalse(controller.repaint.isActive())
+        self.assertTrue(controller.reminder_timer.isActive())
+        self.assertTrue(controller.dashboard.focus_page.timer.isActive())
+        controller.show_buddy()
+        self.assertTrue(window.isVisible())
+        self.assertTrue(controller.repaint.isActive())
+        controller.set_paused(True)
+        self.assertFalse(controller.repaint.isActive())
+        self.assertFalse(controller.next_behavior.isActive())
+        self.assertTrue(controller.dashboard.focus_page.timer.isActive())
+        controller.set_paused(False)
+        self.assertTrue(controller.repaint.isActive())
+        controller.dashboard.focus_page._reset()
+
+    def test_tray_open_dashboard_holds_buddy_and_hide_stays_hidden(self):
+        window, controller = self._open_pet()
+        controller._open_dashboard()
+        self.assertTrue(controller.dashboard.isVisible())
+        self.assertFalse(controller.speech.isActive())
+        controller.hide_buddy()
+        dashboard = controller.dashboard
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        self.assertFalse(window.isVisible())
+        self.assertFalse(dashboard.isVisible())
+        controller.show_buddy()
+        self.assertTrue(window.isVisible())
+
+    def test_lockfile_prevents_duplicate_instance(self):
+        from PySide6.QtCore import QLockFile
+        with TemporaryDirectory() as folder:
+            path = str(Path(folder) / "instance.lock")
+            primary, secondary = QLockFile(path), QLockFile(path)
+            primary.setStaleLockTime(0)
+            secondary.setStaleLockTime(0)
+            self.assertTrue(primary.tryLock(0))
+            self.assertFalse(secondary.tryLock(0))
+            primary.unlock()
+            self.assertTrue(secondary.tryLock(0))
+            secondary.unlock()
+
+    def test_updater_tray_manual_check_and_auto_preference(self):
+        from desktop_buddy.tray import BuddyTray
+        from desktop_buddy.updater import UpdateManager
+        from PySide6.QtGui import QIcon
+        window, controller = self._open_pet()
+        tray = BuddyTray(controller, QIcon())
+        manager = UpdateManager(controller, tray)
+        manager.enabled = True
+        manager.check_action.setEnabled(True)
+        self.addCleanup(manager.schedule.stop)
+        self.addCleanup(manager.poll.stop)
+        self.addCleanup(tray.hide)
+        with patch.object(manager, "_start") as start:
+            manager.check_action.trigger()
+            self.assertTrue(manager.manual)
+            start.assert_called_once()
+        manager._toggle_auto(False)
+        self.assertFalse(controller.task_store.automatic_updates())
+        manager._toggle_auto(True)
+        self.assertTrue(controller.task_store.automatic_updates())
+
     def _open_pet(self, path=None, **controller_options):
         if path is None:
             directory = TemporaryDirectory()

@@ -4,6 +4,7 @@ import logging
 import sqlite3
 import sys
 from dataclasses import asdict
+from pathlib import Path
 
 from PySide6.QtCore import (
     QDateTime,
@@ -20,8 +21,8 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QColor, QPainter, QPalette
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGraphicsOpacityEffect,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGraphicsOpacityEffect,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import startup
@@ -271,6 +272,14 @@ class Dashboard(QDialog):
         appearance = QPushButton("Appearance", objectName="taskCancel", autoDefault=False)
         appearance.clicked.connect(self._show_appearance)
         layout.addWidget(appearance, alignment=Qt.AlignmentFlag.AlignLeft)
+        data_row = QHBoxLayout()
+        backup = QPushButton("Back up data", objectName="taskCancel", autoDefault=False)
+        backup.clicked.connect(self._backup_data)
+        restore = QPushButton("Restore data", objectName="taskCancel", autoDefault=False)
+        restore.clicked.connect(self._restore_data)
+        data_row.addWidget(backup)
+        data_row.addWidget(restore)
+        layout.addLayout(data_row)
         status = QLabel(objectName="taskError", wordWrap=True)
         layout.addWidget(status)
         layout.addStretch()
@@ -311,6 +320,36 @@ class Dashboard(QDialog):
         stationary.toggled.connect(set_stationary)
         launch.toggled.connect(set_launch)
         return page
+
+    def _backup_data(self):
+        filename, _ = QFileDialog.getSaveFileName(self, "Back up DeskBuddy data", "DeskBuddy-backup.sqlite3",
+                                                  "DeskBuddy database (*.sqlite3)")
+        if not filename:
+            return
+        try:
+            self.task_store.backup(Path(filename))
+        except (OSError, sqlite3.Error, ValueError) as error:
+            QMessageBox.warning(self, "Backup failed", str(error))
+            return
+        QMessageBox.information(self, "Backup saved", "Tasks, reminders, progress and preferences were backed up.")
+
+    def _restore_data(self):
+        filename, _ = QFileDialog.getOpenFileName(self, "Restore DeskBuddy data", "", "DeskBuddy database (*.sqlite3)")
+        if not filename:
+            return
+        choice = QMessageBox.question(self, "Restore backup?",
+            "This replaces your current tasks, reminders, progress and preferences. A recovery backup will be saved first. "
+            "DeskBuddy will close after restoration; any active focus session will end. Open DeskBuddy again to use the restored data.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+        if choice != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            recovery = self.task_store.restore(Path(filename))
+        except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+            QMessageBox.warning(self, "Restore failed", str(error))
+            return
+        QMessageBox.information(self, "Restore complete", f"Your recovery copy is at:\n{recovery}\n\nPlease reopen DeskBuddy.")
+        QApplication.instance().quit()
 
     def _show_settings(self):
         if self.pages.currentWidget() is self.appearance_page:

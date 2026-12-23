@@ -6,7 +6,7 @@ from datetime import datetime
 from math import dist
 from random import Random
 
-from PySide6.QtCore import QEasingCurve, QObject, Property, QPropertyAnimation, QTimer, Qt
+from PySide6.QtCore import QEasingCurve, QObject, Property, QPropertyAnimation, QTimer, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 
 from .behaviors import BUBBLE_SPACE, CLIPS, Behavior
@@ -20,6 +20,8 @@ from .window import PetWindow
 
 
 class PetController(QObject):
+    background_focus_completed = Signal()
+
     def __init__(self, window: PetWindow, rng: Random, task_store: TaskStore, *,
                  characters: dict[str, Character] | None = None, character: Character | None = None):
         super().__init__(window)
@@ -30,6 +32,8 @@ class PetController(QObject):
         self.jump_height = 0
         self.desktop = Desktop([])
         self._interacting = False
+        self.hidden = False
+        self.paused = False
         self.task_store = task_store
         self.characters = characters if characters is not None else {}
         self.character = character
@@ -135,15 +139,49 @@ class PetController(QObject):
 
     def _open_dashboard(self):
         if self.dashboard.isVisible():
+            self.dashboard.activateWindow()
             return
+        self.hidden = False
+        self._hold()
         anchor, bounds = self._dashboard_placement()
         self.dashboard.open_at(anchor, bounds, self.window.facing)
         self.window.hide()
         self.repaint.stop()
 
     def _dashboard_closed(self):
-        self.window.show()
-        self._resume()
+        if not self.hidden:
+            self.window.show()
+            self._resume()
+        else:
+            self._interacting = False
+
+    def hide_buddy(self):
+        self.hidden = True
+        self._hold()
+        self.repaint.stop()
+        self.window.hide()
+        if self.dashboard.isVisible():
+            self.dashboard.dismiss()
+
+    def show_buddy(self):
+        self.hidden = False
+        if self.dashboard.isVisible():
+            self.dashboard.dismiss()
+        else:
+            self.window.show()
+            self._resume()
+
+    def set_paused(self, paused: bool):
+        self.paused = paused
+        if paused:
+            self.motion.stop()
+            self.next_behavior.stop()
+            self.speech.stop()
+            self.repaint.stop()
+            self.window.clear_bubble()
+            self.window.set_behavior(Behavior.IDLE)
+        elif not self.hidden and not self.dashboard.isVisible():
+            self._resume()
 
     def _select_character(self, character_id: str):
         character = self.characters.get(character_id)
@@ -196,7 +234,7 @@ class PetController(QObject):
         self._play_completion_alert("reminder")
         if self.dashboard.isVisible():
             self.dashboard.tasks.reload()
-        else:
+        elif not self.hidden and not self.paused:
             self.window.say("Task reminder!")
             self.speech.start(self.rng.randint(14000, 32000))
 
@@ -208,19 +246,23 @@ class PetController(QObject):
         self._play_completion_alert("focus")
         if self.dashboard.isVisible() and not self.dashboard._closing:
             self.dashboard.react(Behavior.HAPPY, "Focus complete!")
-        else:
+        elif not self.hidden and not self.paused:
             self.window.say("Focus complete!")
             self.speech.start(self.rng.randint(14000, 32000))
+        else:
+            self.background_focus_completed.emit()
 
     def _resume(self):
         self._interacting = False
+        if self.hidden or self.paused:
+            return
         self.repaint.start()
         self._idle()
         self.speech.start(self.rng.randint(4400, 8200))
 
     def _idle(self):
         self.window.set_behavior(Behavior.IDLE)
-        if not self._interacting and not self.dashboard.isVisible() and self.desktop.areas:
+        if not self.hidden and not self.paused and not self.stationary and not self._interacting and not self.dashboard.isVisible() and self.desktop.areas:
             self.next_behavior.start(self.rng.randint(680, 2050))
 
     def _choose_behavior(self):

@@ -104,3 +104,34 @@ class TaskStoreTests(TestCase):
         self.assertEqual(progress, Progress(50, 3, 3))
         self.assertEqual(progress.level, 2)
         self.assertEqual(reopened.progress(date(2026, 12, 14)), Progress(50, 0, 3))
+
+    def test_backup_restore_round_trip_including_settings_and_reminders(self):
+        task = self.store.add("Saved task")
+        due = datetime(2026, 12, 24, 10)
+        self.store.set_reminder(task, due)
+        self.store.set_selected_character("puff")
+        done = self.store.add("Completed")
+        self.store.set_completed(done, date(2026, 12, 23))
+        snapshot = self.store.backup(self.path.parent / "snapshot.sqlite3")
+        self.store.rename(task, "Edited after backup")
+        self.store.set_selected_character("bao")
+        recovery = self.store.restore(snapshot)
+        self.assertEqual(self.store.list_tasks()[0].title, "Saved task")
+        self.assertEqual(self.store.list_tasks()[0].reminder_at, due)
+        self.assertEqual(self.store.selected_character(), "puff")
+        self.assertEqual(self.store.progress(date(2026, 12, 23)).xp, 10)
+        self.assertEqual(TaskStore(recovery).list_tasks()[0].title, "Edited after backup")
+        self.assertEqual(TaskStore(recovery).selected_character(), "bao")
+
+    def test_bad_backup_and_active_database_are_rejected(self):
+        self.store.add("Keep this")
+        unrelated = self.path.parent / "other.sqlite3"
+        with closing(sqlite3.connect(unrelated)) as conn:
+            conn.execute("CREATE TABLE unrelated (value TEXT)")
+        with self.assertRaises(ValueError):
+            self.store.restore(unrelated)
+        with self.assertRaises(ValueError):
+            self.store.backup(self.path)
+        with self.assertRaises(ValueError):
+            self.store.restore(self.path)
+        self.assertEqual(self.store.list_tasks()[0].title, "Keep this")

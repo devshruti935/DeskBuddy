@@ -14,9 +14,9 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        from PySide6.QtCore import QStandardPaths
+        from PySide6.QtCore import QLockFile, QStandardPaths
         from PySide6.QtGui import QCursor, QIcon
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QMessageBox
     except ModuleNotFoundError as error:
         if error.name != "PySide6":
             raise
@@ -32,6 +32,16 @@ def main() -> int:
     app = QApplication([sys.argv[0]])
     app.setApplicationName("Desktop Buddy")
     data_dir = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(data_dir / "deskbuddy.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(0):
+        if lock.error() == QLockFile.LockError.LockFailedError:
+            QMessageBox.information(None, "DeskBuddy", "DeskBuddy is already running. Look for it in the system tray.")
+        else:
+            QMessageBox.warning(None, "DeskBuddy", "Could not lock the local data folder. Check its permissions.")
+        return 1
+    app.setQuitOnLastWindowClosed(False)
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     store = TaskStore(data_dir / "tasks.sqlite3")
     assets = Path(__file__).resolve().parents[1] / "assets"
@@ -58,7 +68,15 @@ def main() -> int:
     controller = PetController(window, Random(args.seed), store, characters=characters, character=character)
     controller.begin(app.screenAt(QCursor.pos()) or app.primaryScreen())
     window.show()
-    return app.exec()
+    from .tray import BuddyTray
+    tray = BuddyTray(controller, app.windowIcon())
+    from .updater import UpdateManager
+    updater = UpdateManager(controller, tray)
+    try:
+        return app.exec()
+    finally:
+        tray.hide()
+        lock.unlock()
 
 
 if __name__ == "__main__":

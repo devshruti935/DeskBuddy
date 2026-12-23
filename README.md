@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Your desktop, with a little company.</strong></p>
 <p align="center">An animated desktop companion that helps you stay organized, focused, and productive.</p>
-<p align="center"><strong>Version 1.4 · Windows 10 / 11 · 64-bit</strong></p>
+<p align="center"><strong>Version 1.5 · Windows 10 / 11 · 64-bit</strong></p>
 
 <p align="center">
   <a href="https://deskbuddy-seven.vercel.app/"><strong>Visit the DeskBuddy website &amp; download the app</strong></a>
@@ -28,6 +28,10 @@ DeskBuddy brings a little personality to your Windows desktop. Choose a companio
 - **Optional notification chimes** — Distinct sounds for task reminders and completed focus sessions. No character voices.
 - **Custom appearance** — Choose light or dark mode, themes, custom accent colours, and reduced motion.
 - **Desktop interaction** — Drag your buddy to a new spot, let it roam, or keep it in one place.
+- **System tray (1.5)** - Open the dashboard, hide or show the buddy, pause or resume animation, and exit. Reminders and focus timers continue in the background.
+- **Data backup and restore (1.5)** - Save a local SQLite backup of tasks, settings and progress and restore it with a recovery copy.
+- **App updates (1.5)** - DeskBuddy checks its official website at launch and daily. Download and install only with your approval, or turn automatic checks off from the tray menu.
+- **Single-instance protection (1.5)** - Prevent duplicate companions from opening for the same Windows profile.
 - **Windows startup** — Optionally launch DeskBuddy when you sign in.
 - **Private and local** — No account required. Tasks and preferences are stored on your computer.
 
@@ -57,7 +61,7 @@ Switch characters anytime from **Settings → Character Collection**. Your tasks
 
 **System requirements:** Windows 10 or 11, 64-bit. No separate Python installation or administrator access is needed.
 
-Close an older version before installing the update. Version 1.4 installs separately and updates the desktop shortcut while preserving existing tasks and settings. If you enabled Windows startup in an older version, switch it off and back on in the new app.
+Close an older version before installing the update. Users on versions without the update manager must install 1.5 manually once. After that, right-click the tray icon or buddy and choose **Check for updates**; automatic checks can be disabled from the same menu. Version 1.5 installs separately and updates the desktop shortcut while preserving existing tasks and settings. If Windows startup points to an earlier installed DeskBuddy version, the installer attempts to update that entry. Re-running the 1.5 installer repairs the application and retains the previous installation as a rollback copy.
 
 > The installer is unsigned, so Windows may display a publisher or SmartScreen warning. Only run it if you trust the source.
 
@@ -75,7 +79,7 @@ The download page is included locally in the `website` folder. Open `website/ind
 | Press **Esc** or close the dashboard | Return to desktop roaming |
 | Right-click your buddy | Exit DeskBuddy |
 
-Focus sessions continue while the dashboard is closed, as long as DeskBuddy is running. Reminders that become due while the app is closed appear the next time you launch it.
+Focus sessions continue while the dashboard is closed or the buddy is hidden, as long as DeskBuddy is running. To back up or restore data, open **Settings** and choose **Back up data** or **Restore data**. Restore replaces current data, saves a recovery copy, and closes the app; reopen it afterward. Reminders that become due while the app is closed appear the next time you launch it.
 
 ## For developers
 
