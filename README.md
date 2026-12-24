@@ -56,9 +56,6 @@ Screenshots from DeskBuddy v1.9 with sample tasks and notes. The Notes and Buddy
 | :---: | :---: | :---: |
 | <img src="website/assets/notes.png" width="230" alt="Notes preview cards on a resized dashboard"> | <img src="website/assets/buddy-selection.png" width="230" alt="Buddy Selection with rename pencil icons"> | <img src="website/assets/dashboard-theme.png" width="230" alt="Dashboard Theme with Lavender preview"> |
 
-| Customization | Floating focus timer |
-| :---: | :---: |
-| <img src="website/assets/customization.png" width="230" alt="Customization menu with Buddy Selection and Dashboard Theme"> | <img src="website/assets/focus-buddy.png" width="156" alt="Focus countdown positioned above Miso"> |
 
 ## Download and installation
 
