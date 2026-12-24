@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "1.5",
+  "version": "1.9",
   "installer": "DeskBuddySetup.exe",
-  "size": 62794752,
-  "sha256": "ef4929946e29e4248d5d62432328dcfc2439bfad60a1e01e14316ed05fd94431"
+  "size": 62802944,
+  "sha256": "f5e7f35a5e9475f91b786ffad29361424b906d4e0252398fd7defb6b509ae3d5"
 }

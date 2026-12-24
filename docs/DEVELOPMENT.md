@@ -19,8 +19,9 @@ Choose a new output folder for each portable build. The build script refuses to 
 ```powershell
 .\.venv\Scripts\python.exe packaging\build_windows.py --output dist\DesktopBuddy-next
 .\.venv\Scripts\python.exe packaging\build_installer.py --bundle dist\DesktopBuddy-next
-$env:QT_QPA_PLATFORM = 'windows'
-.\.venv\Scripts\python.exe -m packaging.generate_site_assets
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:PYTHONPATH = (Get-Location).Path
+.\.venv\Scripts\python.exe packaging\generate_site_assets.py
 ```
 
 Launch the portable build using `dist\DesktopBuddy-next\Start-DesktopBuddy.cmd`. Keep the entire directory together. The installer and SHA-256 release manifest are written to `website\DeskBuddySetup.exe` and `website\update.json`; open `website\index.html` locally or deploy the complete website folder to a static host that permits EXE downloads. The download installer is tracked by Git in the website folder; use a separate output path to test an installer before replacing the release artifact.

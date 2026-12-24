@@ -14,7 +14,7 @@ from desktop_buddy.task_store import TaskStore
 QT_AVAILABLE = find_spec("PySide6") is not None
 if QT_AVAILABLE:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QDate, QDateTime, QEvent, QPoint, QPointF, QTime, Qt
+    from PySide6.QtCore import QDate, QDateTime, QEvent, QPoint, QPointF, QSize, QTime, Qt
     from PySide6.QtGui import QMouseEvent, QPixmap
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox, QPushButton, QRadioButton, QToolButton
@@ -89,6 +89,7 @@ class QtTests(TestCase):
         controller._move(Behavior.JUMP)
         window.say("Boing!")
         QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+        QTest.qWait(QApplication.doubleClickInterval() + 80)
         self.assertFalse(window.isVisible())
         self.assertTrue(dashboard.isVisible())
         self.assertFalse(controller.next_behavior.isActive())
@@ -112,11 +113,14 @@ class QtTests(TestCase):
         window, controller = self._open_pet()
         dashboard = controller.dashboard
         QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+        QTest.qWait(QApplication.doubleClickInterval() + 80)
         QTest.keyClick(dashboard, Qt.Key.Key_Escape)
         dashboard.transition.setCurrentTime(dashboard.transition.duration())
         self.assertTrue(window.isVisible())
 
         QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+
+        QTest.qWait(QApplication.doubleClickInterval() + 80)
         dashboard.transition.setCurrentTime(dashboard.transition.duration())
         QTest.mouseClick(dashboard.close_button, Qt.MouseButton.LeftButton)
         dashboard.transition.setCurrentTime(dashboard.transition.duration())
@@ -200,6 +204,7 @@ class QtTests(TestCase):
             path = Path(folder) / "tasks.sqlite3"
             window, controller = self._open_pet(path)
             QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+            QTest.qWait(QApplication.doubleClickInterval() + 80)
             dashboard = controller.dashboard
             dashboard.transition.setCurrentTime(dashboard.transition.duration())
             panel = dashboard.tasks
@@ -224,6 +229,7 @@ class QtTests(TestCase):
 
             fresh_pet, fresh_controller = self._open_pet(path)
             QTest.mouseClick(fresh_pet, Qt.MouseButton.LeftButton, pos=fresh_pet.rect().center())
+            QTest.qWait(QApplication.doubleClickInterval() + 80)
             fresh_dashboard = fresh_controller.dashboard
             fresh_dashboard.transition.setCurrentTime(fresh_dashboard.transition.duration())
             panel = fresh_dashboard.tasks
@@ -272,6 +278,7 @@ class QtTests(TestCase):
             store.add("Pending")
             window, controller = self._open_pet(path)
             QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+            QTest.qWait(QApplication.doubleClickInterval() + 80)
             panel = controller.dashboard.tasks
             self.assertEqual(len(panel.tasks), 3)
             self.assertEqual(panel.progress_text.text(), "1 of 2 done today")
@@ -290,6 +297,7 @@ class QtTests(TestCase):
         for title in ("Confirm dispatch", "Check stock"):
             controller.task_store.add(title)
         QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+        QTest.qWait(QApplication.doubleClickInterval() + 80)
         dashboard = controller.dashboard
         panel = dashboard.tasks
         self.assertEqual(dashboard.portrait.behavior, Behavior.SURPRISED)
@@ -333,14 +341,17 @@ class QtTests(TestCase):
         initial_style = dashboard.styleSheet()
         with patch("desktop_buddy.dashboard.startup.startup_enabled", return_value=False):
             dashboard.settings_button.click()
-            dashboard._show_appearance()
+            dashboard.customization_button.click()
+            self.assertIs(dashboard.pages.currentWidget(), dashboard.customization_page)
+            dashboard.dashboard_theme_button.click()
             dashboard.theme_choice.setCurrentText("Midnight Dark")
             self.assertTrue(dashboard.appearance.dark)
             self.assertNotEqual(dashboard.styleSheet(), initial_style)
             self.assertEqual(store.appearance(), {})
             dashboard.reject()
             self.assertEqual(dashboard.styleSheet(), initial_style)
-            dashboard._show_appearance()
+            self.assertIs(dashboard.pages.currentWidget(), dashboard.customization_page)
+            dashboard.dashboard_theme_button.click()
             dashboard.theme_choice.setCurrentText("Sage Green")
             dashboard.mode_choice.setCurrentIndex(1)
             dashboard.accent_input.setText("#zzzzzz")
@@ -348,13 +359,13 @@ class QtTests(TestCase):
             dashboard.accent_input.setText("#579166")
             dashboard.clock_choice.setChecked(True)
             dashboard.full_date_choice.setChecked(False)
-            dashboard.motion_choice.setChecked(True)
+            self.assertFalse(hasattr(dashboard, "motion_choice"))
             dashboard.appearance_apply.click()
-        self.assertTrue(window.reduced_motion)
-        self.assertIs(dashboard.pages.currentWidget(), dashboard.settings_page)
+        self.assertFalse(window.reduced_motion)
+        self.assertIs(dashboard.pages.currentWidget(), dashboard.customization_page)
         _, reopened = self._open_pet(store.path)
-        self.assertEqual(reopened.dashboard.saved_appearance, Appearance("Sage Green", True, "#579166", False, True, True))
-        self.assertTrue(reopened.window.reduced_motion)
+        self.assertEqual(reopened.dashboard.saved_appearance, Appearance("Sage Green", True, "#579166", False, True, False))
+        self.assertFalse(reopened.window.reduced_motion)
 
     def test_header_clock_and_progress_roll_over_to_the_new_day(self):
         _, controller = self._open_pet()
@@ -400,8 +411,12 @@ class QtTests(TestCase):
             dashboard.settings_button.click()
             self.assertIs(dashboard.pages.currentWidget(), dashboard.settings_page)
             self.assertIs(dashboard.settings_page.window(), dashboard)
-            next(button for button in dashboard.settings_page.findChildren(QPushButton)
-                 if button.text() == "Character Collection").click()
+            self.assertEqual(dashboard.customization_button.text(), "Customization")
+            dashboard.customization_button.click()
+            self.assertIs(dashboard.pages.currentWidget(), dashboard.customization_page)
+            self.assertEqual(dashboard.buddy_selection_button.text(), "Buddy Selection")
+            self.assertEqual(dashboard.dashboard_theme_button.text(), "Dashboard Theme")
+            dashboard.buddy_selection_button.click()
         picker = dashboard.pages.currentWidget()
         self.assertIsInstance(picker, CharacterPicker)
         self.assertIs(picker.window(), dashboard)
@@ -411,6 +426,9 @@ class QtTests(TestCase):
         self.assertIsNone(store.selected_character())
         with patch("desktop_buddy.dashboard.startup.startup_enabled", return_value=False):
             picker.confirm.click()
+        self.assertIs(dashboard.pages.currentWidget(), dashboard.customization_page)
+        with patch("desktop_buddy.dashboard.startup.startup_enabled", return_value=False):
+            QTest.keyClick(dashboard, Qt.Key.Key_Escape)
         self.assertIs(dashboard.pages.currentWidget(), dashboard.settings_page)
         QTest.keyClick(dashboard, Qt.Key.Key_Escape)
         self.assertIs(dashboard.pages.currentWidget(), dashboard.tasks)
@@ -608,6 +626,247 @@ class QtTests(TestCase):
         manager._toggle_auto(True)
         self.assertTrue(controller.task_store.automatic_updates())
 
+    def test_notes_autosave_and_switch_without_losing_edits(self):
+        _, controller = self._open_pet()
+        dashboard = controller.dashboard
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        dashboard.notes_button.click()
+        notes = dashboard.notes_page
+        self.assertIs(dashboard.pages.currentWidget(), notes)
+        notes.add_button.click()
+        first = notes.note_id
+        notes.title.setText("Supplier notes")
+        notes.editor.setPlainText("Call on Monday\nConfirm rate")
+        notes.back_button.click()
+        notes.add_button.click()
+        second = notes.note_id
+        self.assertNotEqual(first, second)
+        notes.title.setText("Tomorrow")
+        notes.editor.setPlainText("Check stock")
+        notes.back_button.click()
+        self.assertEqual(len(notes.cards), 2)
+        notes.cards[first].click()
+        self.assertTrue(notes.editor.isReadOnly())
+        notes.edit_button.click()
+        self.assertEqual(notes.editor.toPlainText(), "Call on Monday\nConfirm rate")
+        notes.editor.setPlainText("Revised notes")
+        dashboard.settings_button.click()
+        reopened = TaskStore(controller.task_store.path)
+        records = {note.id: note for note in reopened.list_notes()}
+        self.assertEqual(records[first].body, "Revised notes")
+        self.assertEqual(records[second].body, "Check stock")
+        dashboard.notes_button.click()
+        notes.cards[first].click()
+        windows = set(self.app.topLevelWidgets())
+        notes.delete_button.click()
+        self.assertIs(notes.views.currentWidget(), notes.delete_page)
+        self.assertIs(notes.delete_page.window(), dashboard)
+        self.assertEqual(set(self.app.topLevelWidgets()), windows)
+        self.assertEqual(len(reopened.list_notes()), 2)
+        notes.delete_cancel.click()
+        self.assertIs(notes.views.currentWidget(), notes.detail)
+        notes.delete_button.click()
+        notes.delete_confirm.click()
+        self.assertEqual(len(reopened.list_notes()), 1)
+
+    def test_pet_name_rename_persists_and_blank_resets(self):
+        characters = discover_characters(Path(__file__).resolve().parents[1] / "assets" / "characters")
+        _, controller = self._open_pet(characters=characters, character=characters[DEFAULT_CHARACTER_ID])
+        dashboard = controller.dashboard
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        dashboard._show_collection()
+        picker = dashboard.collection_page
+        windows = set(self.app.topLevelWidgets())
+        picker.pencils[DEFAULT_CHARACTER_ID].click()
+        self.assertIs(picker.views.currentWidget(), picker.rename_page)
+        self.assertIs(picker.rename_page.window(), dashboard)
+        self.assertEqual(set(self.app.topLevelWidgets()), windows)
+        picker.rename_input.setText("Chiku")
+        picker.rename_save.click()
+        self.assertEqual(dashboard.brand.text(), "Chiku's desk")
+        self.assertEqual(picker.radios[DEFAULT_CHARACTER_ID].text(), "Chiku")
+        self.assertEqual(TaskStore(controller.task_store.path).pet_name(dashboard.character_id), "Chiku")
+        picker.pencils["nori"].click()
+        picker.rename_input.setText("Luna")
+        picker.rename_save.click()
+        self.assertEqual(picker.radios["nori"].text(), "Luna")
+        self.assertEqual(dashboard.brand.text(), "Chiku's desk")
+        self.assertIsNone(controller.task_store.selected_character())
+        picker.pencils[DEFAULT_CHARACTER_ID].click()
+        picker.rename_input.setText("Not saved")
+        picker.rename_cancel.click()
+        self.assertEqual(controller.task_store.pet_name(DEFAULT_CHARACTER_ID), "Chiku")
+        picker.pencils[DEFAULT_CHARACTER_ID].click()
+        picker.rename_input.clear()
+        picker.rename_save.click()
+        self.assertIsNone(TaskStore(controller.task_store.path).pet_name(dashboard.character_id))
+        self.assertNotEqual(dashboard.brand.text(), "Chiku's desk")
+
+    def test_focus_overlay_stays_visible_and_buddy_does_not_roam(self):
+        window, controller = self._open_pet()
+        dashboard = controller.dashboard
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        dashboard.focus_button.click()
+        panel = dashboard.focus_page
+        now = [0.0]
+        panel.session._clock = lambda: now[0]
+        panel.duration.setValue(1)
+        panel.start_button.click()
+        self.assertTrue(controller.focus_overlay.isVisible())
+        self.assertEqual(controller.focus_overlay.time.text(), "01:00")
+        dashboard.dismiss()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        self.assertTrue(window.isVisible())
+        self.assertFalse(controller.next_behavior.isActive())
+        self.assertFalse(controller.speech.isActive())
+        before = window.pos()
+        controller._choose_behavior()
+        self.assertEqual(window.pos(), before)
+        now[0] = 17
+        panel._tick()
+        self.assertEqual(controller.focus_overlay.time.text(), "00:43")
+        self.assertAlmostEqual(controller.focus_overlay.ring.fraction, 43 / 60)
+        panel._toggle()
+        self.assertEqual(controller.focus_overlay.status.text(), "Paused")
+        self.assertTrue(controller.focus_overlay.ring.paused)
+        self.assertFalse(controller.next_behavior.isActive())
+        panel._toggle()
+        now[0] = 60
+        panel._tick()
+        self.assertFalse(controller.focus_overlay.isVisible())
+        self.assertTrue(controller.next_behavior.isActive())
+        self.assertFalse(controller.stationary)
+
+    def test_dashboard_title_drag_and_remembered_position(self):
+        _, controller = self._open_pet()
+        dashboard = controller.dashboard
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        old = dashboard.pos()
+        title = dashboard.brand
+        local = title.rect().center()
+        start = title.mapToGlobal(local)
+        dest = start - QPoint(80, 60)
+        press = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(local), QPointF(start), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        move = QMouseEvent(QEvent.Type.MouseMove, QPointF(local - QPoint(80, 60)), QPointF(dest), Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        release = QMouseEvent(QEvent.Type.MouseButtonRelease, QPointF(local), QPointF(dest), Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+        self.app.sendEvent(title, press)
+        self.app.sendEvent(title, move)
+        self.app.sendEvent(title, release)
+        dragged = dashboard.pos()
+        self.assertNotEqual(dragged, old)
+        self.assertTrue(self.app.primaryScreen().availableGeometry().contains(dashboard.geometry()))
+        dashboard.dismiss()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        self.assertLessEqual((dashboard.pos() - dragged).manhattanLength(), 3)
+
+    def test_dashboard_corner_resize_retains_default_and_session_size(self):
+        _, controller = self._open_pet()
+        dashboard = controller.dashboard
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        bounds = self.app.primaryScreen().availableGeometry()
+        default = QSize(min(406, bounds.width()), min(538, bounds.height()))
+        self.assertEqual(dashboard.size(), default)
+        grip = dashboard.resize_handle
+        self.assertTrue(grip.isVisible())
+        self.assertEqual(grip.cursor().shape(), Qt.CursorShape.SizeFDiagCursor)
+
+        def resize(delta):
+            local = grip.rect().center()
+            start = grip.mapToGlobal(local)
+            dest = start + delta
+            self.app.sendEvent(grip, QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(local), QPointF(start), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+            self.app.sendEvent(grip, QMouseEvent(QEvent.Type.MouseMove, QPointF(local + delta), QPointF(dest), Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+            self.app.sendEvent(grip, QMouseEvent(QEvent.Type.MouseButtonRelease, QPointF(local), QPointF(dest), Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+            self.app.processEvents()
+
+        resize(QPoint(100, 90))
+        enlarged = QSize(min(506, bounds.width()), min(628, bounds.height()))
+        self.assertEqual(dashboard.size(), enlarged)
+        self.assertEqual(dashboard.panel.size(), enlarged)
+        self.assertTrue(bounds.contains(dashboard.geometry()))
+        self.assertEqual(dashboard.focus_button.size(), dashboard.notes_button.size())
+        self.assertEqual(grip.pos(), QPoint(enlarged.width() - 23, enlarged.height() - 23))
+        dashboard.dismiss()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        self.assertEqual(dashboard.size(), enlarged)
+        resize(QPoint(-1000, -1000))
+        self.assertEqual(dashboard.size(), default)
+        self.assertEqual(dashboard.panel.size(), default)
+        resize(QPoint(5000, 5000))
+        self.assertTrue(bounds.contains(dashboard.geometry()))
+        self.assertEqual(dashboard.size(), bounds.size())
+        _, fresh = self._open_pet()
+        fresh._open_dashboard()
+        fresh.dashboard.transition.setCurrentTime(fresh.dashboard.transition.duration())
+        self.assertEqual(fresh.dashboard.size(), default)
+
+    def test_double_click_toggles_pin_without_opening_dashboard(self):
+        window, controller = self._open_pet()
+        self.assertIsNone(controller.dashboard.findChild(QCheckBox, "settingsStationary"))
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+        self.assertTrue(window._single_click.isActive())
+        QTest.mouseDClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+        QTest.qWait(QApplication.doubleClickInterval() + 80)
+        self.assertFalse(controller.dashboard.isVisible())
+        self.assertTrue(controller.stationary)
+        self.assertFalse(controller.next_behavior.isActive())
+        self.assertTrue(TaskStore(controller.task_store.path).stationary())
+        QTest.mouseDClick(window, Qt.MouseButton.LeftButton, pos=window.rect().center())
+        self.assertFalse(controller.stationary)
+        self.assertTrue(controller.next_behavior.isActive())
+        self.assertFalse(TaskStore(controller.task_store.path).stationary())
+
+    def test_equal_navigation_button_sizes_and_timer_follows_buddy(self):
+        window, controller = self._open_pet()
+        dashboard = controller.dashboard
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        self.app.processEvents()
+        self.assertEqual(dashboard.focus_button.size(), dashboard.notes_button.size())
+        dashboard.focus_button.click()
+        dashboard.focus_page._toggle()
+        dashboard.dismiss()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        screen = self.app.primaryScreen().availableGeometry()
+        controller._drag_to(screen.topLeft() + QPoint(240, 180))
+        timer = controller.focus_overlay.geometry()
+        from desktop_buddy.behaviors import BUBBLE_SPACE
+        self.assertLess(timer.bottom(), window.geometry().top() + BUBBLE_SPACE)
+        self.assertLessEqual(abs(timer.center().x() - window.geometry().center().x()), 1)
+        old = timer.topLeft()
+        controller._drag_to(window.pos() + QPoint(40, 30))
+        self.assertNotEqual(controller.focus_overlay.pos(), old)
+        dashboard.focus_page._reset()
+
+    def test_note_cards_scroll_with_no_overlaps(self):
+        _, controller = self._open_pet()
+        for i in range(7):
+            controller.task_store.add_note(f"Note {i}", "Preview of my note")
+        dashboard = controller.dashboard
+        controller._open_dashboard()
+        dashboard.transition.setCurrentTime(dashboard.transition.duration())
+        dashboard.notes_button.click()
+        self.app.processEvents()
+        notes = dashboard.notes_page
+        cards = list(notes.cards.values())
+        self.assertEqual(len(cards), 7)
+        self.assertGreater(notes.scroll.verticalScrollBar().maximum(), 0)
+        for i, card in enumerate(cards):
+            for other in cards[i + 1:]:
+                self.assertFalse(card.geometry().intersects(other.geometry()))
+        cards[-1].click()
+        self.assertIs(notes.views.currentWidget(), notes.detail)
+        self.assertTrue(notes.editor.isReadOnly())
+
     def _open_pet(self, path=None, **controller_options):
         if path is None:
             directory = TemporaryDirectory()
@@ -617,6 +876,9 @@ class QtTests(TestCase):
         self.addCleanup(window.deleteLater)
         controller = PetController(window, Random(3), TaskStore(path), **controller_options)
         self.addCleanup(controller.dashboard.hide)
+        self.addCleanup(controller.focus_overlay.hide)
+        self.addCleanup(controller.dashboard.focus_page.timer.stop)
+        self.addCleanup(controller.dashboard.notes_page.save_timer.stop)
         self.addCleanup(controller.dashboard.refresh.stop)
         self.addCleanup(controller.dashboard.date_refresh.stop)
         self.addCleanup(controller.dashboard.transition.stop)

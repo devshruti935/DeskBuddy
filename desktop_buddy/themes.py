@@ -42,6 +42,7 @@ class Appearance:
             defaults["theme"] = cls().theme
         if not valid_accent(defaults["accent"]):
             defaults["accent"] = ""
+        defaults["reduced_motion"] = False  # Removed from the appearance settings in 1.7.
         return cls(**defaults)
 
 
@@ -130,9 +131,9 @@ DASHBOARD_STYLE = Template("""
                        border-radius: 7px; padding: 5px; }
             QSpinBox:focus { border-color: $focus; }
             QSpinBox:disabled, QPushButton#taskCancel:disabled { color: $muted; background: $raised; }
-            QLineEdit { color: $text; background: $card; border: 1px solid $border;
+            QLineEdit, QPlainTextEdit { color: $text; background: $card; border: 1px solid $border;
                         border-radius: 8px; padding: 7px 9px; font: 13px 'Segoe UI'; }
-            QLineEdit:focus { border-color: $focus; }
+            QLineEdit:focus, QPlainTextEdit:focus { border-color: $focus; }
             QPushButton#taskSave, QPushButton#taskCancel { color: $on_accent; background: $accent;
                         border: 1px solid $focus; border-radius: 8px; padding: 7px 12px;
                         font: 600 13px 'Segoe UI'; }
@@ -146,6 +147,11 @@ DASHBOARD_STYLE = Template("""
             QProgressBar { border: 0; border-radius: 3px; background: $track; }
             QProgressBar::chunk { border-radius: 3px; background: $focus; }
             QScrollArea#taskScroll, QWidget#taskList { background: transparent; }
+            QPushButton#noteCard { background: $raised; border: 1px solid $border; border-radius: 10px; text-align: left; }
+            QPushButton#noteCard:hover { background: $hover; border-color: $focus; }
+            QPushButton#noteCard:focus { border: 2px solid $focus; }
+            QLabel#noteCardTitle { color: $text; font: 600 14px 'Segoe UI'; }
+            QLabel#noteCardPreview { color: $muted; font: 12px 'Segoe UI'; }
             QFrame#taskRow { background: $raised; border: 1px solid $border; border-radius: 8px; }
             QFrame#characterCard { background: $raised; border: 1px solid $border; border-radius: 8px; }
             QFrame#characterCard[current=true] { background: $raised; border: 2px solid $focus; }

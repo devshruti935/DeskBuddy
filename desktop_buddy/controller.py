@@ -12,6 +12,7 @@ from PySide6.QtGui import QGuiApplication
 from .behaviors import BUBBLE_SPACE, CLIPS, Behavior
 from .characters import Character
 from .dashboard import Dashboard
+from .focus_overlay import FocusOverlay
 from .desktop import Area, Desktop
 from .reminder_notice import ReminderNotice
 from .notification import play_alert
@@ -38,7 +39,10 @@ class PetController(QObject):
         self.characters = characters if characters is not None else {}
         self.character = character
         self.stationary = False
+        self.focusing = False
         self.dashboard = Dashboard(window.sprites, task_store, self.characters, character)
+        self.focus_overlay = FocusOverlay()
+        window.destroyed.connect(self.focus_overlay.deleteLater)
         self.reminder_notice = ReminderNotice()
         window.destroyed.connect(self.reminder_notice.deleteLater)
         self.reminder_timer = QTimer(self, interval=5000)
@@ -49,9 +53,8 @@ class PetController(QObject):
             self.stationary = task_store.stationary()
         except (sqlite3.Error, OSError):
             logging.exception("Could not load movement preference")
-        self.dashboard.stationary = self.stationary
+        self._update_pin_tooltip()
         self.dashboard.character_requested.connect(self._select_character)
-        self.dashboard.stationary_requested.connect(self._set_stationary)
         self.dashboard.tasks.task_completed.connect(self._react_to_completion)
         self.dashboard.focus_page.completed.connect(self._focus_completed)
         self.dashboard.dismissed.connect(self._dashboard_closed)
@@ -60,6 +63,7 @@ class PetController(QObject):
         window.dragged.connect(self._drag_to)
         window.drag_finished.connect(self._resume)
         window.clicked.connect(self._open_dashboard)
+        window.double_clicked.connect(self._toggle_stationary)
         self.motion = QPropertyAnimation(self, b"progress", self)
         self.motion.setStartValue(0.0)
         self.motion.setEndValue(1.0)
@@ -73,6 +77,7 @@ class PetController(QObject):
         self.speech.timeout.connect(self._speak)
         self.layout_changed = QTimer(self, singleShot=True, interval=0)
         self.layout_changed.timeout.connect(self._reset_desktop)
+        self.dashboard.focus_page.state_changed.connect(self._focus_state_changed)
 
         for screen in QGuiApplication.screens():
             self._watch_screen(screen)
@@ -115,6 +120,8 @@ class PetController(QObject):
         point = self.window.pos().toTuple()
         self.window.move(*self.desktop.closest(point).fit(point))
         self._idle()
+        if self.focusing:
+            self.focus_overlay.relocate(self.window.geometry())
         if self.dashboard.isVisible():
             anchor, bounds = self._dashboard_placement()
             self.dashboard.reposition(anchor, bounds)
@@ -131,6 +138,8 @@ class PetController(QObject):
         if self.desktop.areas:
             position = point.toTuple()
             self.window.move(*self.desktop.closest(position).fit(position))
+            if self.focusing:
+                self.focus_overlay.relocate(self.window.geometry())
 
     def _dashboard_placement(self):
         anchor = self.window.geometry().adjusted(0, BUBBLE_SPACE, 0, 0)
@@ -199,13 +208,25 @@ class PetController(QObject):
         self.window.set_behavior(self.window.behavior)
         self.dashboard.show_character(character, sprites)
 
+    def _update_pin_tooltip(self):
+        action = "unpin" if self.stationary else "pin"
+        self.window.setToolTip(f"Click for dashboard. Double-click to {action} your buddy.")
+
+    def _toggle_stationary(self):
+        desired = not self.stationary
+        self._set_stationary(desired)
+        self._resume()
+        if not self.focusing and self.stationary == desired:
+            self.window.say("Pinned!" if desired else "Roaming!")
+
     def _set_stationary(self, enabled: bool):
         try:
             self.task_store.set_stationary(enabled)
         except (sqlite3.Error, OSError):
             logging.exception("Could not save movement preference")
             return
-        self.stationary = self.dashboard.stationary = enabled
+        self.stationary = enabled
+        self._update_pin_tooltip()
         if enabled:
             self.motion.stop()
             self.next_behavior.stop()
@@ -234,13 +255,29 @@ class PetController(QObject):
         self._play_completion_alert("reminder")
         if self.dashboard.isVisible():
             self.dashboard.tasks.reload()
-        elif not self.hidden and not self.paused:
+        elif not self.hidden and not self.paused and not self.focusing:
             self.window.say("Task reminder!")
             self.speech.start(self.rng.randint(14000, 32000))
 
     def _play_completion_alert(self, kind):
         if self.dashboard.alert_sound_enabled:
             play_alert(kind)
+
+    def _focus_state_changed(self, state, display):
+        active = state in ("running", "paused")
+        changed = active != self.focusing
+        self.focusing = active
+        if active and changed:
+            self.motion.stop()
+            self.next_behavior.stop()
+            self.speech.stop()
+            self.window.clear_bubble()
+            self.window.set_behavior(Behavior.IDLE)
+        session = self.dashboard.focus_page.session
+        self.focus_overlay.render(state, display, self.dashboard.saved_appearance, self.window.geometry(),
+                                  session.seconds_left / session.duration)
+        if changed and not active and not self.hidden and not self.paused and not self.dashboard.isVisible() and not self._interacting:
+            self._resume()
 
     def _focus_completed(self):
         self._play_completion_alert("focus")
@@ -258,15 +295,16 @@ class PetController(QObject):
             return
         self.repaint.start()
         self._idle()
-        self.speech.start(self.rng.randint(4400, 8200))
+        if not self.focusing:
+            self.speech.start(self.rng.randint(4400, 8200))
 
     def _idle(self):
         self.window.set_behavior(Behavior.IDLE)
-        if not self.hidden and not self.paused and not self.stationary and not self._interacting and not self.dashboard.isVisible() and self.desktop.areas:
+        if not self.hidden and not self.paused and not self.stationary and not self.focusing and not self._interacting and not self.dashboard.isVisible() and self.desktop.areas:
             self.next_behavior.start(self.rng.randint(680, 2050))
 
     def _choose_behavior(self):
-        if self.stationary:
+        if self.stationary or self.focusing:
             self._idle()
             return
         weights = (41, 0, 0, 26) if self.window.reduced_motion else (41, 18, 15, 26)
@@ -318,6 +356,8 @@ class PetController(QObject):
         self.window.move(round(x + (ex - x) * value), round(y + (ey - y) * value - arc))
 
     def _speak(self):
+        if self.focusing:
+            return
         behavior = self.window.behavior
         if self.character and self.character.speech:
             lines = self.character.speech.get(behavior, self.character.speech[Behavior.IDLE])

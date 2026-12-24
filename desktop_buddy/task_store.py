@@ -11,6 +11,9 @@ from tempfile import NamedTemporaryFile
 
 
 MAX_TITLE_LENGTH = 160
+MAX_NOTE_TITLE = 80
+MAX_NOTE_BODY = 100000
+MAX_PET_NAME = 24
 XP_PER_TASK = 10
 XP_PER_LEVEL = 50
 RETIRED_CHARACTERS = {"beep": "pebble", "mochi": "miso"}
@@ -23,6 +26,13 @@ class Task:
     completed_on: date | None
     reminder_at: datetime | None = None
     reminder_notified: bool = False
+
+
+@dataclass(frozen=True)
+class Note:
+    id: int
+    title: str
+    body: str
 
 
 @dataclass(frozen=True)
@@ -86,7 +96,8 @@ class TaskStore:
         expected = {"tasks": {"id", "title", "completed_on"},
                     "task_reminders": {"task_id", "due_at", "notified"},
                     "settings": {"name", "value"},
-                    "task_completions": {"task_id", "earned_on"}}
+                    "task_completions": {"task_id", "earned_on"},
+                    "notes": {"id", "title", "body"}}
         tables = {name: kind for name, kind in connection.execute(
             "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view', 'trigger') AND name NOT LIKE 'sqlite_%'")}
         if "tasks" not in tables or any(name not in expected or kind != "table" for name, kind in tables.items()):
@@ -105,6 +116,10 @@ class TaskStore:
         if "task_completions" in tables:
             for (earned,) in connection.execute("SELECT earned_on FROM task_completions"):
                 date.fromisoformat(earned)
+
+        if "notes" in tables:
+            for title, body in connection.execute("SELECT title, body FROM notes"):
+                TaskStore._note_values(title, body)
 
     def restore(self, source: Path) -> Path:
         """Restore a validated backup and retain a recovery copy of current data."""
@@ -141,6 +156,52 @@ class TaskStore:
                 INSERT INTO settings (name, value) VALUES (?, ?)
                 ON CONFLICT(name) DO UPDATE SET value = excluded.value
             """, (name, value))
+
+    @staticmethod
+    def _ensure_notes(connection):
+        connection.execute("""CREATE TABLE IF NOT EXISTS notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL
+        )""")
+
+    @staticmethod
+    def _note_values(title, body):
+        if not isinstance(title, str) or not isinstance(body, str):
+            raise ValueError("Notes must contain plain text.")
+        title = title.strip() or "Untitled note"
+        if len(title) > MAX_NOTE_TITLE or len(body) > MAX_NOTE_BODY:
+            raise ValueError(f"Use at most {MAX_NOTE_TITLE} title and {MAX_NOTE_BODY:,} body characters.")
+        return title, body
+
+    def list_notes(self):
+        with self._connect() as connection:
+            self._ensure_notes(connection)
+            return [Note(*row) for row in connection.execute("SELECT id, title, body FROM notes ORDER BY id DESC")]
+
+    def add_note(self, title="Untitled note", body=""):
+        title, body = self._note_values(title, body)
+        with self._connect() as connection:
+            self._ensure_notes(connection)
+            return connection.execute("INSERT INTO notes (title, body) VALUES (?, ?)", (title, body)).lastrowid
+
+    def update_note(self, note_id, title, body):
+        title, body = self._note_values(title, body)
+        with self._connect() as connection:
+            self._ensure_notes(connection)
+            return connection.execute("UPDATE notes SET title = ?, body = ? WHERE id = ?", (title, body, note_id)).rowcount == 1
+
+    def delete_note(self, note_id):
+        with self._connect() as connection:
+            self._ensure_notes(connection)
+            return connection.execute("DELETE FROM notes WHERE id = ?", (note_id,)).rowcount == 1
+
+    def pet_name(self, character_id):
+        return self._get_setting("pet_name:" + (character_id or "legacy")) or None
+
+    def set_pet_name(self, character_id, name):
+        name = name.strip()
+        if len(name) > MAX_PET_NAME or not all(c.isprintable() for c in name):
+            raise ValueError(f"Use a name of up to {MAX_PET_NAME} printable characters.")
+        self._set_setting("pet_name:" + (character_id or "legacy"), name)
 
     def selected_character(self) -> str | None:
         selected = self._get_setting("selected_character")

@@ -135,3 +135,19 @@ class TaskStoreTests(TestCase):
         with self.assertRaises(ValueError):
             self.store.restore(self.path)
         self.assertEqual(self.store.list_tasks()[0].title, "Keep this")
+
+    def test_notes_and_individual_names_survive_backup_and_restore(self):
+        note = self.store.add_note("Work", "First line\nSecond line")
+        self.store.set_pet_name("miso", "Chiku")
+        self.store.set_pet_name("nori", "Luna")
+        snapshot = self.store.backup(self.path.parent / "notes-backup.sqlite3")
+        self.store.update_note(note, "Changed", "New text")
+        self.store.set_pet_name("miso", "")
+        recovery = self.store.restore(snapshot)
+        self.assertEqual(self.store.list_notes()[0].title, "Work")
+        self.assertEqual(self.store.list_notes()[0].body, "First line\nSecond line")
+        self.assertEqual(self.store.pet_name("miso"), "Chiku")
+        self.assertEqual(self.store.pet_name("nori"), "Luna")
+        self.assertEqual(TaskStore(recovery).list_notes()[0].title, "Changed")
+        self.assertTrue(self.store.delete_note(note))
+        self.assertEqual(self.store.list_notes(), [])

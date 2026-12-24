@@ -10,19 +10,22 @@ from PySide6.QtCore import (
     QDateTime,
     QEasingCurve,
     QElapsedTimer,
+    QEvent,
+    QPoint,
     QParallelAnimationGroup,
     QPropertyAnimation,
     QRect,
     QRectF,
     QSignalBlocker,
+    QSize,
     Qt,
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QColor, QPainter, QPalette
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGraphicsOpacityEffect,
-    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import startup
@@ -30,10 +33,42 @@ from .behaviors import CLIPS, Behavior
 from .character_picker import CharacterPicker
 from .characters import Character
 from .focus_panel import FocusPanel
+from .notes_panel import NotesPanel
 from .sprites import Sprites
 from .task_panel import TaskPanel
 from .task_store import TaskStore
 from .themes import DASHBOARD_STYLE, PRESETS, Appearance, palette, valid_accent
+
+
+class DragTitle(QLabel):
+    """Keep the full name accessible while eliding it inside the compact header."""
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        painter.setFont(self.font())
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+
+
+DEFAULT_DASHBOARD_SIZE = QSize(406, 538)
+
+
+class ResizeHandle(QWidget):
+    """Visible bottom-right grip for the frameless dashboard."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedSize(22, 22)
+        self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        self.setToolTip("Drag to resize the dashboard")
+        self.setAccessibleName("Resize dashboard from bottom-right corner")
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(self.palette().color(QPalette.ColorRole.WindowText), 1.4,
+                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for length in (11, 7, 3):
+            painter.drawLine(15 - length, 15, 15, 15 - length)
 
 
 class BuddyPortrait(QWidget):
@@ -79,7 +114,6 @@ def centered_rect(anchor: QRect, work_area: QRect, width: int, height: int) -> Q
 class Dashboard(QDialog):
     dismissed = Signal()
     character_requested = Signal(str)
-    stationary_requested = Signal(bool)
     motion_preference_changed = Signal(bool)
 
     def __init__(self, sprites: Sprites, task_store: TaskStore,
@@ -91,9 +125,13 @@ class Dashboard(QDialog):
         self._closing = False
         self._anchor = QRect()
         self._expanded = QRect()
+        self._drag_offset = None
+        self._dragged_center = None
+        self._preferred_size = QSize(DEFAULT_DASHBOARD_SIZE)
+        self._resize_start = None
+        self._default_name = character.name if character else ("Pikachu" if sprites.is_custom else "Desktop Buddy")
         self.characters = characters
         self.character_id = character.id if character else None
-        self.stationary = False
         self.task_store = task_store
         try:
             self.alert_sound_enabled = task_store.notification_sound()
@@ -110,6 +148,8 @@ class Dashboard(QDialog):
         self._apply_appearance(self.saved_appearance)
         if character:
             self.show_character(character, sprites)
+        else:
+            self._refresh_pet_name()
 
         self.transition = QParallelAnimationGroup(self)
         self._geometry = QPropertyAnimation(self, b"geometry", self.transition)
@@ -140,14 +180,26 @@ class Dashboard(QDialog):
 
         header = QHBoxLayout()
         title = "Pikachu's desk" if sprites.is_custom else "Desktop Buddy"
-        self.brand = QLabel(title, objectName="brand", textFormat=Qt.TextFormat.PlainText)
+        self.brand = DragTitle(title, objectName="brand", textFormat=Qt.TextFormat.PlainText)
+        self.brand.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.brand.setMinimumWidth(58)
+        self.brand.setCursor(Qt.CursorShape.SizeAllCursor)
+        self.brand.installEventFilter(self)
         header.addWidget(self.brand, 1)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
         self.focus_button = QPushButton("Focus session", objectName="focusButton", autoDefault=False)
         self.focus_button.setMinimumHeight(34)
-        self.focus_button.setMinimumWidth(105)
+        self.focus_button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.focus_button.setFixedHeight(34)
         self.focus_button.setToolTip("Open focus timer")
         self.focus_button.clicked.connect(self._toggle_focus)
-        header.addWidget(self.focus_button)
+        actions.addWidget(self.focus_button, 1)
+        self.notes_button = QPushButton("Notes", objectName="focusButton", autoDefault=False)
+        self.notes_button.clicked.connect(self._toggle_notes)
+        self.notes_button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.notes_button.setFixedHeight(34)
+        actions.addWidget(self.notes_button, 1)
         self.settings_button = QPushButton("Settings", objectName="settingsButton", autoDefault=False)
         self.settings_button.clicked.connect(self._navigate)
         header.addWidget(self.settings_button)
@@ -161,6 +213,7 @@ class Dashboard(QDialog):
         self.close_button.clicked.connect(self.dismiss)
         header.addWidget(self.close_button)
         layout.addLayout(header)
+        layout.addLayout(actions)
 
         date_card = QFrame()
         date_card.setObjectName("dateCard")
@@ -198,12 +251,19 @@ class Dashboard(QDialog):
         self.focus_page = FocusPanel()
         self.focus_page.state_changed.connect(self._update_focus_button)
         self.pages.addWidget(self.focus_page)
+        self.notes_page = NotesPanel(task_store)
+        self.pages.addWidget(self.notes_page)
+        QApplication.instance().aboutToQuit.connect(self.notes_page.save)
         self.settings_page = self._build_settings_page()
         self.pages.addWidget(self.settings_page)
+        self.customization_page = self._build_customization_page()
+        self.pages.addWidget(self.customization_page)
         self.appearance_page = self._build_appearance_page()
         self.pages.addWidget(self.appearance_page)
         self.collection_page: CharacterPicker | None = None
         layout.addWidget(self.pages, 1)
+        self.resize_handle = ResizeHandle(self.panel)
+        self.resize_handle.installEventFilter(self)
 
     def _update_date(self):
         now = QDateTime.currentDateTime()
@@ -243,10 +303,31 @@ class Dashboard(QDialog):
 
     def show_character(self, character: Character, sprites: Sprites):
         self.character_id = character.id
-        self.brand.setText(f"{character.name}'s desk")
+        self._default_name = character.name
+        self._refresh_pet_name()
         self.portrait.sprites = sprites
         self.portrait.clock.restart()
         self.portrait.update()
+
+    def _refresh_pet_name(self):
+        try:
+            custom = self.task_store.pet_name(self.character_id)
+        except (OSError, sqlite3.Error):
+            custom = None
+        title = f"{custom or self._default_name}'s desk" if custom or self._default_name != "Desktop Buddy" else self._default_name
+        self.brand.setText(title)
+        self.brand.setToolTip(title + " - drag here to move the dashboard")
+
+    def _character_name(self, character):
+        try:
+            return self.task_store.pet_name(character.id) or character.name
+        except (OSError, sqlite3.Error):
+            return character.name
+
+    def _rename_character(self, character, name):
+        self.task_store.set_pet_name(character.id, name)
+        if self.character_id == character.id:
+            self._refresh_pet_name()
 
     def _select_character(self, character_id: str) -> bool:
         self.character_requested.emit(character_id)
@@ -260,18 +341,13 @@ class Dashboard(QDialog):
         layout.addWidget(QLabel("Settings", objectName="taskHeading"))
         launch = QCheckBox("Start Desktop Buddy when I sign in to Windows", objectName="settingsStartup")
         layout.addWidget(launch)
-        stationary = QCheckBox("Keep buddy in one place", objectName="settingsStationary")
-        layout.addWidget(stationary)
         alert = QCheckBox("Play reminder and focus chime", objectName="settingsAlertSound")
         alert.setChecked(self.alert_sound_enabled)
         layout.addWidget(alert)
         self.settings_alert_sound = alert
-        collection = QPushButton("Character Collection", objectName="taskCancel", autoDefault=False)
-        collection.clicked.connect(self._show_collection)
-        layout.addWidget(collection, alignment=Qt.AlignmentFlag.AlignLeft)
-        appearance = QPushButton("Appearance", objectName="taskCancel", autoDefault=False)
-        appearance.clicked.connect(self._show_appearance)
-        layout.addWidget(appearance, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.customization_button = QPushButton("Customization", objectName="taskCancel", autoDefault=False)
+        self.customization_button.clicked.connect(self._show_customization)
+        layout.addWidget(self.customization_button, alignment=Qt.AlignmentFlag.AlignLeft)
         data_row = QHBoxLayout()
         backup = QPushButton("Back up data", objectName="taskCancel", autoDefault=False)
         backup.clicked.connect(self._backup_data)
@@ -284,7 +360,6 @@ class Dashboard(QDialog):
         layout.addWidget(status)
         layout.addStretch()
         self.settings_startup = launch
-        self.settings_stationary = stationary
         self.settings_status = status
 
         def set_launch(enabled):
@@ -297,12 +372,6 @@ class Dashboard(QDialog):
                 status.setText("Couldn't change Windows startup. Check that Desktop Buddy is in a permanent folder.")
             else:
                 status.clear()
-
-        def set_stationary(enabled):
-            self.stationary_requested.emit(enabled)
-            with QSignalBlocker(stationary):
-                stationary.setChecked(self.stationary)
-            status.setText("" if self.stationary == enabled else "Couldn't save the movement setting. Try again.")
 
         def set_alert(enabled):
             try:
@@ -317,11 +386,12 @@ class Dashboard(QDialog):
                 status.clear()
 
         alert.toggled.connect(set_alert)
-        stationary.toggled.connect(set_stationary)
         launch.toggled.connect(set_launch)
         return page
 
     def _backup_data(self):
+        if not self.notes_page.save():
+            return
         filename, _ = QFileDialog.getSaveFileName(self, "Back up DeskBuddy data", "DeskBuddy-backup.sqlite3",
                                                   "DeskBuddy database (*.sqlite3)")
         if not filename:
@@ -331,14 +401,16 @@ class Dashboard(QDialog):
         except (OSError, sqlite3.Error, ValueError) as error:
             QMessageBox.warning(self, "Backup failed", str(error))
             return
-        QMessageBox.information(self, "Backup saved", "Tasks, reminders, progress and preferences were backed up.")
+        QMessageBox.information(self, "Backup saved", "Tasks, notes, reminders, progress and preferences were backed up.")
 
     def _restore_data(self):
+        if not self.notes_page.save():
+            return
         filename, _ = QFileDialog.getOpenFileName(self, "Restore DeskBuddy data", "", "DeskBuddy database (*.sqlite3)")
         if not filename:
             return
         choice = QMessageBox.question(self, "Restore backup?",
-            "This replaces your current tasks, reminders, progress and preferences. A recovery backup will be saved first. "
+            "This replaces your current tasks, notes, reminders, progress and preferences. A recovery backup will be saved first. "
             "DeskBuddy will close after restoration; any active focus session will end. Open DeskBuddy again to use the restored data.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
         if choice != QMessageBox.StandardButton.Yes:
@@ -356,8 +428,6 @@ class Dashboard(QDialog):
             self._apply_appearance(self.saved_appearance)
         self._show_page(self.settings_page)
         self._discard_collection()
-        with QSignalBlocker(self.settings_stationary):
-            self.settings_stationary.setChecked(self.stationary)
         self.settings_status.clear()
         launch = self.settings_startup
         if sys.platform == "win32":
@@ -373,11 +443,32 @@ class Dashboard(QDialog):
             launch.setEnabled(False)
             launch.setToolTip("Available on Windows.")
 
+    def _build_customization_page(self) -> QFrame:
+        page = QFrame(objectName="taskCard")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(13, 12, 13, 12)
+        layout.setSpacing(10)
+        layout.addWidget(QLabel("Customization", objectName="taskHeading"))
+        self.buddy_selection_button = QPushButton("Buddy Selection", objectName="taskCancel", autoDefault=False)
+        self.buddy_selection_button.clicked.connect(self._show_collection)
+        layout.addWidget(self.buddy_selection_button)
+        self.dashboard_theme_button = QPushButton("Dashboard Theme", objectName="taskCancel", autoDefault=False)
+        self.dashboard_theme_button.clicked.connect(self._show_appearance)
+        layout.addWidget(self.dashboard_theme_button)
+        layout.addStretch()
+        return page
+
+    def _show_customization(self):
+        if self.pages.currentWidget() is self.appearance_page:
+            self._apply_appearance(self.saved_appearance)
+        if self._show_page(self.customization_page):
+            self._discard_collection()
+
     def _build_appearance_page(self) -> QFrame:
         page = QFrame(objectName="taskCard")
         layout = QVBoxLayout(page)
         layout.setContentsMargins(13, 12, 13, 12)
-        layout.addWidget(QLabel("Appearance", objectName="taskHeading"))
+        layout.addWidget(QLabel("Dashboard Theme", objectName="taskHeading"))
         form = QFormLayout()
         self.theme_choice = QComboBox()
         self.theme_choice.addItems(PRESETS)
@@ -398,8 +489,7 @@ class Dashboard(QDialog):
         layout.addLayout(form)
         self.full_date_choice = QCheckBox("Show full written date")
         self.clock_choice = QCheckBox("Show digital clock")
-        self.motion_choice = QCheckBox("Reduce motion")
-        for control in (self.full_date_choice, self.clock_choice, self.motion_choice):
+        for control in (self.full_date_choice, self.clock_choice):
             layout.addWidget(control)
             control.toggled.connect(self._preview_appearance)
         layout.addStretch()
@@ -422,7 +512,6 @@ class Dashboard(QDialog):
             (self.accent_input, self.accent_input.setText, saved.accent),
             (self.full_date_choice, self.full_date_choice.setChecked, saved.full_date),
             (self.clock_choice, self.clock_choice.setChecked, saved.clock),
-            (self.motion_choice, self.motion_choice.setChecked, saved.reduced_motion),
         ):
             with QSignalBlocker(widget):
                 setter(value)
@@ -443,7 +532,7 @@ class Dashboard(QDialog):
             self.appearance_status.setText("Enter a colour like #7852b4, or clear the field for the theme accent.")
             return
         draft = Appearance(self.theme_choice.currentText(), self.mode_choice.currentIndex() == 1, accent,
-                           self.full_date_choice.isChecked(), self.clock_choice.isChecked(), self.motion_choice.isChecked())
+                           self.full_date_choice.isChecked(), self.clock_choice.isChecked())
         self._apply_appearance(draft)
         colors = palette(draft)
         color = colors["accent"]
@@ -463,13 +552,15 @@ class Dashboard(QDialog):
             return
         self.saved_appearance = self.appearance
         self.motion_preference_changed.emit(self.appearance.reduced_motion)
-        self._show_settings()
+        self._show_customization()
 
     def _show_collection(self):
+        self._discard_collection()
         self.collection_page = CharacterPicker(
             self.characters.values(), self.character_id, self._select_character, self.pages,
+            name_for=self._character_name, rename=self._rename_character,
         )
-        self.collection_page.applied.connect(self._show_settings)
+        self.collection_page.applied.connect(self._show_customization)
         self.pages.addWidget(self.collection_page)
         self._show_page(self.collection_page)
 
@@ -480,15 +571,16 @@ class Dashboard(QDialog):
             self.collection_page = None
 
     def _show_page(self, page: QWidget):
+        if hasattr(self, "notes_page") and not self.notes_page.save():
+            return False
         self.tasks.cancel_subpage()
         self.pages.setCurrentWidget(page)
         self.settings_button.setText("Settings" if page is self.tasks else "Back")
         self._update_focus_button(self.focus_page.session.state, self.focus_page.session.display)
         self.settings_button.setFocus()
+        return True
 
     def _update_focus_button(self, state: str, display: str):
-        on_focus = self.pages.currentWidget() is self.focus_page
-        self.focus_button.setVisible(not on_focus)
         if state == "running":
             text = f"Focus {display}"
         elif state == "paused":
@@ -508,8 +600,27 @@ class Dashboard(QDialog):
         self._show_page(self.focus_page)
         self._discard_collection()
 
+    def _toggle_notes(self):
+        if self.pages.currentWidget() is self.notes_page:
+            self.notes_page.reload()
+            return
+        if self.pages.currentWidget() is self.appearance_page:
+            self._apply_appearance(self.saved_appearance)
+        if self._show_page(self.notes_page):
+            self.notes_page.reload()
+            self._discard_collection()
+
     def _navigate(self):
-        if self.pages.currentWidget() in (self.settings_page, self.focus_page):
+        current = self.pages.currentWidget()
+        if current is self.notes_page and self.notes_page.cancel_delete():
+            return
+        if self.collection_page is not None and current is self.collection_page and self.collection_page.cancel_rename():
+            return
+        if current is self.appearance_page or current is self.collection_page:
+            self._show_customization()
+        elif current is self.customization_page:
+            self._show_settings()
+        elif current in (self.settings_page, self.focus_page, self.notes_page):
             self._show_page(self.tasks)
         else:
             self._show_settings()
@@ -535,8 +646,73 @@ class Dashboard(QDialog):
 
     def _place(self, anchor: QRect, work_area: QRect):
         self._anchor = centered_rect(anchor, work_area, 104, 98)
-        self._expanded = centered_rect(anchor, work_area, 406, 496)
+        if self._dragged_center is not None:
+            screen = QGuiApplication.screenAt(self._dragged_center)
+            if screen:
+                work_area = screen.availableGeometry()
+                anchor = QRect(self._dragged_center, self._dragged_center)
+        self._expanded = centered_rect(anchor, work_area, self._preferred_size.width(), self._preferred_size.height())
+        self._resize_panel()
+
+    def _resize_panel(self):
         self.panel.resize(self._expanded.size())
+        self.resize_handle.move(self.panel.width() - 23, self.panel.height() - 23)
+        self.resize_handle.raise_()
+
+    def _resize_from_corner(self, cursor):
+        start, original = self._resize_start
+        screen = QGuiApplication.screenAt(original.center()) or QGuiApplication.primaryScreen()
+        if not screen:
+            return
+        bounds = screen.availableGeometry()
+        delta = cursor - start
+        # Preserve the original compact layout as the minimum on normal-sized screens.
+        width = max(min(DEFAULT_DASHBOARD_SIZE.width(), bounds.width()), min(original.width() + delta.x(), bounds.width()))
+        height = max(min(DEFAULT_DASHBOARD_SIZE.height(), bounds.height()), min(original.height() + delta.y(), bounds.height()))
+        rect = QRect(original.topLeft(), QSize(width, height))
+        self._expanded = centered_rect(rect, bounds, width, height)
+        self._preferred_size = self._expanded.size()
+        self._resize_panel()
+        self.setGeometry(self._expanded)
+        self._dragged_center = self._expanded.center()
+
+    def eventFilter(self, watched, event):
+        if watched is getattr(self, "resize_handle", None) and not self._closing:
+            if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                self.transition.stop()
+                self.setGeometry(self._expanded)
+                self.setWindowOpacity(1)
+                self._resize_start = (event.globalPosition().toPoint(), QRect(self._expanded))
+                return True
+            if event.type() == QEvent.Type.MouseMove and self._resize_start is not None:
+                self._resize_from_corner(event.globalPosition().toPoint())
+                return True
+            if event.type() == QEvent.Type.MouseButtonRelease and self._resize_start is not None:
+                self._resize_from_corner(event.globalPosition().toPoint())
+                self._resize_start = None
+                return True
+        if watched is self.brand and not self._closing:
+            if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                self.transition.stop()
+                self.setGeometry(self._expanded)
+                self.setWindowOpacity(1)
+                self._drag_offset = event.globalPosition().toPoint() - self.pos()
+                return True
+            if event.type() == QEvent.Type.MouseMove and self._drag_offset is not None:
+                cursor = event.globalPosition().toPoint()
+                screen = QGuiApplication.screenAt(cursor) or QGuiApplication.primaryScreen()
+                if screen:
+                    desired = cursor - self._drag_offset
+                    rect = QRect(desired, self.size())
+                    self._expanded = centered_rect(rect, screen.availableGeometry(), self.width(), self.height())
+                    self._resize_panel()
+                    self.setGeometry(self._expanded)
+                    self._dragged_center = self._expanded.center()
+                return True
+            if event.type() == QEvent.Type.MouseButtonRelease and self._drag_offset is not None:
+                self._drag_offset = None
+                return True
+        return super().eventFilter(watched, event)
 
     def open_at(self, anchor: QRect, work_area: QRect, facing: int):
         self._closing = False
@@ -568,7 +744,11 @@ class Dashboard(QDialog):
     def dismiss(self):
         if not self.isVisible() or self._closing:
             return
+        if not self.notes_page.save():
+            return
         self.tasks.cancel_subpage()
+        self._drag_offset = None
+        self._resize_start = None
         self._closing = True
         self._animate(self._anchor, 0, 180)
 

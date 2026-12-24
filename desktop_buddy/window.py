@@ -31,6 +31,7 @@ class PetWindow(QWidget):
     dragged = Signal(QPoint)
     drag_finished = Signal()
     clicked = Signal()
+    double_clicked = Signal()
 
     def __init__(self, sprites: Sprites):
         flags = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
@@ -47,6 +48,10 @@ class PetWindow(QWidget):
         self._press_at = None
         self._press_position = QPoint()
         self._dragging = False
+        self._single_click = QTimer(self, singleShot=True)
+        self._single_click.setTimerType(Qt.TimerType.PreciseTimer)
+        self._single_click.timeout.connect(self.clicked.emit)
+        self.setToolTip("Click to open the dashboard. Double-click to pin or unpin your buddy.")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
         self._pet_clock = QElapsedTimer()
@@ -101,6 +106,7 @@ class PetWindow(QWidget):
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
+        self._single_click.stop()
         self._clear_pet_hearts()
         self._press_at = event.globalPosition().toPoint()
         self._press_position = self.pos()
@@ -127,7 +133,16 @@ class PetWindow(QWidget):
         if self._dragging:
             self.drag_finished.emit()
         else:
-            self.clicked.emit()
+            self._single_click.start(QApplication.doubleClickInterval() + 20)
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mouseDoubleClickEvent(event)
+        self._single_click.stop()
+        self._press_at = None
+        self._dragging = False
+        self.double_clicked.emit()
         event.accept()
 
     def _update_drag(self, global_position: QPoint):
@@ -219,6 +234,8 @@ class PetWindow(QWidget):
         super().leaveEvent(event)
 
     def hideEvent(self, event):
+        self._single_click.stop()
+        self._press_at = None
         self._clear_pet_hearts()
         super().hideEvent(event)
 
